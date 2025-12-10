@@ -1,5 +1,6 @@
 from datetime import datetime, date, timedelta
 from itertools import pairwise
+from pathlib import Path
 from time import sleep
 
 import httpx
@@ -8,11 +9,18 @@ import pandas as pd
 import polars as pl
 import utide
 from prefect import task, flow
-from prefect.artifacts import create_table_artifact, create_progress_artifact, update_progress_artifact
+from prefect.artifacts import create_table_artifact
+
+TIDE_COMPONENTS_DIR = Path("./tide_components")
 
 
-@task(retries=3)
+def get_output_path(station_id: str) -> Path:
+    return TIDE_COMPONENTS_DIR / f"coefs_{station_id}.npz"
+
+
+@task(retries=3, tags=["chs-api"])
 def get_stations(region_code: str = "PAC") -> list[dict]:
+    sleep(2)
     stations = httpx.get(
         "https://api.iwls-sine.azure.cloud-nuage.dfo-mpo.gc.ca/api/v1/stations",
         params={
@@ -26,13 +34,14 @@ def get_stations(region_code: str = "PAC") -> list[dict]:
     raise ValueError("Something went wrong")
 
 
-@task(retries=5)
+@task(retries=5, tags=["chs-api"])
 def _get_tide_data_batch(
         station_id: str,
         from_: str,
         to_: str,
         time_series_code: str = "wlp",
 ):
+    sleep(2)
     res = httpx.get(
         f"https://api.iwls-sine.azure.cloud-nuage.dfo-mpo.gc.ca/api/v1/stations/{station_id}/data",
         params={
@@ -58,15 +67,11 @@ def get_tide_data(
     dates = [d.strftime("%Y-%m-%dT%H:%M:%SZ") for d in date_range]
 
     result = []
-    progress_artifact_id = create_progress_artifact(progress=0.0, description="Fetching data")
-
     paired_dates = list(pairwise(dates))
 
-    for i, (from_, to_) in enumerate(paired_dates):
-        sleep(2)  # Have to go slow to not hit the CHS api limits...
+    for from_, to_ in paired_dates:
         d = _get_tide_data_batch(station_id, from_, to_, time_series_code=time_series_code)
         result.extend(d)
-        update_progress_artifact(artifact_id=progress_artifact_id, progress=(((i + 1) / len(paired_dates)) * 100.0))
 
     df = pl.DataFrame(result)
     return df.select(
@@ -75,7 +80,7 @@ def get_tide_data(
     )
 
 
-@task
+@task(tags=["heavy"])
 def solve_coefs(df, selected_station):
     coef = utide.solve(
         df["time"].to_numpy(),
@@ -103,7 +108,7 @@ def solve_coefs(df, selected_station):
     return coef
 
 
-@task
+@task(tags=["disk"])
 def save_coefficients(coefs, station):
     np.savez(f"./tide_components/coefs_{station['id']}.npz", **coefs)
 
@@ -122,53 +127,68 @@ def get_time_series(station) -> tuple[str | None, str | None]:
         return None, None
 
 
-@task
+@task(retries=3, tags=["chs-api"])
 def get_station_data_holdings(station):
     sleep(2)
-    res = httpx.get(f"https://api.iwls-sine.azure.cloud-nuage.dfo-mpo.gc.ca/api/v1/stations/{station['id']}/holdings")
+    res = httpx.get(
+        f"https://api.iwls-sine.azure.cloud-nuage.dfo-mpo.gc.ca/api/v1/stations/{station['id']}/holdings")
     res.raise_for_status()
-    return res.json()
+    holdings = res.json()
+    return dict((h["timeSeriesId"], h["dataHoldings"]) for h in holdings)
 
 
 @task
 def get_start_end_dates(station, timeseries_id) -> tuple[datetime, datetime]:
     holdings = get_station_data_holdings(station)
-    holdings = dict((h["timeSeriesId"], h["dataHoldings"]) for h in holdings)
-
-    dates_available = holdings[timeseries_id]
-    date_start = datetime.fromisoformat(dates_available[0]["startDate"])
-    date_end = datetime.fromisoformat(dates_available[0]["endDate"])
+    dates = holdings[timeseries_id][0]
+    date_start = datetime.fromisoformat(dates["dateStart"])
+    date_end = datetime.fromisoformat(dates["dateEnd"])
 
     # Need a year of data if possible or max amount available
     date_end = min(date_end, date_start + timedelta(days=365))
     return date_start, date_end
 
 
+@task(tags=["station"])
+def process_station(station: dict):
+    """Process a single station - skips if output already exists."""
+    output_path = get_output_path(station["id"])
+    if output_path.exists():
+        return {"station": station["officialName"], "status": "skipped", "reason": "output exists"}
+
+    code, timeseries_id = get_time_series(station)
+    if code is None:
+        return {"station": station["officialName"], "status": "skipped", "reason": "no valid timeseries"}
+
+    start_date, end_date = get_start_end_dates(station, timeseries_id)
+    tide_data = get_tide_data(
+        station["id"],
+        start_date,
+        end_date,
+        time_series_code=code,
+    )
+    coefs = solve_coefs(tide_data, station)
+    save_coefficients(coefs, station)
+
+    return {"station": station["officialName"], "status": "completed"}
+
+
 @flow
 def main():
+    TIDE_COMPONENTS_DIR.mkdir(parents=True, exist_ok=True)
+
     stations = get_stations()
     stations.sort(key=lambda s: s["officialName"])
 
-    future = None
-    progress_artifact_id = create_progress_artifact(progress=0.0, description="Processing station")
-    for i, station in enumerate(stations):
-        code, timeseries_id = get_time_series(station)
-        if code is None:
-            continue
+    futures = process_station.map(stations)
+    results = []
+    for future, station in zip(futures, stations):
+        try:
+            results.append(future.result())
+        except Exception as e:
+            results.append({"station": station["officialName"], "status": "failed", "error": str(e)})
 
-        start_date, end_date = get_start_end_dates(station, timeseries_id)
-        tide_data = get_tide_data(
-            station["id"],
-            start_date,
-            end_date,
-            time_series_code=code,
-        )
-        if future is not None:
-            future.wait()
-        coefs = solve_coefs.submit(tide_data, station)
-        future = save_coefficients.submit(coefs, station)
-
-        update_progress_artifact(artifact_id=progress_artifact_id, progress=((i + 1) / len(stations)) * 100.0)
+    return results
 
 
 if __name__ == "__main__":
