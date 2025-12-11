@@ -12,8 +12,10 @@ COPY pyproject.toml uv.lock ./
 
 # Create a virtual environment and install dependencies
 # Using venv allows us to copy just what we need to final stage
-RUN uv venv /build/venv && \
-    uv sync --frozen --no-install-project --no-dev --no-cache
+# Cache mount speeds up rebuilds by persisting uv's download cache
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv venv /build/venv && \
+    uv sync --frozen --no-install-project --no-dev
 
 # Final stage: Minimal runtime image
 FROM public.ecr.aws/lambda/python:3.13
@@ -32,4 +34,4 @@ COPY public/ ${LAMBDA_TASK_ROOT}/public/
 COPY src/ ${LAMBDA_TASK_ROOT}/src/
 
 # Set the handler (points to the Mangum handler in main.py)
-CMD ["src.tide_predictions_api.main.handler"]
+CMD ["src.fast_tide_predictions_api.main.handler"]

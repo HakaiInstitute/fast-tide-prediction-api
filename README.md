@@ -88,7 +88,7 @@ This creates `public/station_data.parquet` containing metadata for all modeled s
 Start the FastAPI development server with auto-reload:
 
 ```bash
-fastapi dev ./src/tide_predictions_api/main.py
+fastapi dev ./src/fast_tide_predictions_api/main.py
 ```
 
 The API will be available at `http://127.0.0.1:8000`
@@ -132,7 +132,9 @@ configured in `serverless.yml`.
 
 ### Deployment Performance
 
-Docker-based Lambda deployments are typically **slower than zip-based deployments**. Expect 2-5 minutes per deployment due to:
+Docker-based Lambda deployments are typically **slower than zip-based deployments**. Expect 2-5 minutes per deployment
+due to:
+
 - Building the Docker image (multi-stage build)
 - Pushing ~150-300 MB image to AWS ECR
 - AWS Lambda pulling and updating the function
@@ -153,7 +155,7 @@ Docker-based Lambda deployments are typically **slower than zip-based deployment
 3. **Local testing** to avoid unnecessary deployments:
    ```bash
    # Run FastAPI locally
-   fastapi dev ./src/tide_predictions_api/main.py
+   fastapi dev ./src/fast_tide_predictions_api/main.py
 
    # Or invoke locally with Serverless
    serverless invoke local -f api
@@ -174,21 +176,21 @@ serverless remove
 
 ```
 .
-├── scripts/                      # Data processing scripts
-│   ├── build_station_models.py  # Main workflow for CHS stations
-│   ├── build_hakaipruth_model.py # Custom workflow for Hakai Pruth
-│   ├── pull_station_data.py     # Station metadata extraction
-│   └── config.py                # Shared configuration
+├── scripts/                        # Data processing scripts
+│   ├── build_station_models.py     # Main workflow for CHS stations
+│   ├── build_hakaipruth_model.py   # Custom workflow for Hakai Pruth
+│   ├── pull_station_data.py        # Station metadata extraction
+│   └── config.py                   # Shared configuration
 ├── src/
-│   └── tide_predictions_api/    # FastAPI application
-│       ├── main.py              # API routes and app definition
-│       └── models.py            # Pydantic models
+│   └── fast_tide_predictions_api/  # FastAPI application
+│       ├── main.py                 # API routes and app definition
+│       └── models.py               # Pydantic models
 ├── public/
-│   ├── station_constituents/    # Harmonic coefficients (Parquet)
-│   └── station_data.parquet     # Station metadata
-├── Dockerfile                    # Lambda deployment image
-├── serverless.yml               # Serverless Framework config
-└── pyproject.toml               # Project dependencies
+│   ├── station_constituents/       # Harmonic coefficients (Parquet)
+│   └── station_data.parquet        # Station metadata
+├── Dockerfile                      # Lambda deployment image
+├── serverless.yml                  # Serverless Framework config
+└── pyproject.toml                  # Project dependencies
 ```
 
 ## Development

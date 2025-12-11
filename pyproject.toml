@@ -1,5 +1,5 @@
 [project]
-name = "tide-prediction-api"
+name = "fast-tide-prediction-api"
 version = "0.1.0"
 description = "High performance tide modelling"
 requires-python = ">=3.13"

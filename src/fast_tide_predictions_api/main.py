@@ -1,7 +1,6 @@
+import secrets
 from datetime import datetime, timedelta
 from pathlib import Path
-
-import secrets
 
 import polars as pl
 import utide
