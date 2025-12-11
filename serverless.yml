@@ -1,4 +1,5 @@
 service: fast-tide-prediction
+frameworkVersion: ^3.39.0
 
 provider:
   name: aws
