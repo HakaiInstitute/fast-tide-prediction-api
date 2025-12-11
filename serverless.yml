@@ -1,0 +1,21 @@
+service: tide-prediction
+
+provider:
+  name: aws
+  region: us-west-2
+  ecr:
+    images:
+      appimage:
+        path: ./
+
+functions:
+  api:
+    image:
+      name: appimage
+    timeout: 30  # 30 seconds (adjust if predictions need more time)
+    memorySize: 512  # MB (adjust based on data size)
+    events:
+      - httpApi: '*'
+    environment:
+      # Optional: Add any environment variables here
+      # LOG_LEVEL: INFO

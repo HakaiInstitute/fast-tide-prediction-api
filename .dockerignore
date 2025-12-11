@@ -1,0 +1,58 @@
+# Scripts directory (not needed in Lambda)
+scripts/
+
+# Python cache
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.Python
+*.so
+*.egg
+*.egg-info/
+dist/
+build/
+.eggs/
+
+# Ruff cache
+.ruff_cache/
+
+# Virtual environments
+.venv/
+venv/
+ENV/
+env/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Git
+.git/
+.gitignore
+.gitattributes
+
+# Documentation
+*.md
+!README.md
+
+# Tests
+tests/
+test_*/
+*_test.py
+
+# Development files
+.env
+.env.*
+*.log
+
+# Serverless
+.serverless/
+serverless.yml
+
+# Docker
+Dockerfile
+.dockerignore

@@ -4,6 +4,11 @@
     <option name="sdkName" value="uv (chs_reverse_engineering)" />
   </component>
   <component name="ProjectRootManager" version="2" project-jdk-name="uv (chs_reverse_engineering)" project-jdk-type="Python SDK" />
+  <component name="PyreflyConfiguration">
+    <option name="enabled" value="true" />
+    <option name="executableDiscoveryMode" value="PATH" />
+    <option name="pathToExecutable" value="$USER_HOME$/.local/bin/pyrefly" />
+  </component>
   <component name="RuffConfigService">
     <option name="globalRuffExecutablePath" value="$USER_HOME$/.local/bin/ruff" />
     <option name="globalRuffLspExecutablePath" value="$USER_HOME$/.local/bin/ruff-lsp" />
@@ -11,9 +16,9 @@
     <option name="useRuffImportOptimizer" value="true" />
     <option name="useRuffServer" value="true" />
   </component>
-  <component name="SshConsoleOptionsProvider">
-    <option name="myEncoding" value="UTF-8" />
-    <option name="myConnectionType" value="NONE" />
-    <option name="myConnectionId" value="" />
+  <component name="RuffConfiguration">
+    <option name="enabled" value="true" />
+    <option name="executableDiscoveryMode" value="PATH" />
+    <option name="pathToExecutable" value="$USER_HOME$/.local/bin/ruff" />
   </component>
 </project>
