@@ -43,6 +43,7 @@ def load_stations_df(settings: Settings = Depends(get_settings)) -> pl.LazyFrame
 
 def predict_tides(coef_data: dict, time_array: list[datetime]) -> list[TideDataPoint]:
     """Generate tide predictions for given times using utide."""
-    tide = utide.reconstruct(time_array, coef_data, verbose=False)
+    times = [t.timestamp() for t in time_array]
+    tide = utide.reconstruct(times, coef_data, verbose=False)
 
     return [TideDataPoint(event_date=t, value=h) for t, h in zip(time_array, tide.h)]
