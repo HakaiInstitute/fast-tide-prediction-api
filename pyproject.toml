@@ -8,8 +8,8 @@ dependencies = [
     "utide>=0.3.1",
     "polars>=1.36.1",
     "pydantic>=2.12.5",
-    "pyarrow>=19.0.0",
     "pydantic-settings>=2.12.0",
+    "s3fs>=2025.12.0",
 ]
 
 [dependency-groups]

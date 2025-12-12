@@ -1,9 +1,10 @@
 import json
+import os
 import secrets
 from datetime import datetime, timedelta
+from pathlib import Path
 
 import polars as pl
-import pyarrow.parquet as pq
 import utide
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
@@ -74,40 +75,29 @@ def _validate_station_exists(station_id: str) -> None:
 
 def _load_station_coefficients(station_id: str) -> utide.utilities.Bunch:
     """Load tide coefficients for a station from Parquet file."""
-    # Construct path differently for S3 vs local filesystem
-    if settings.is_s3_data:
-        # For S3 URLs, use string concatenation
-        coef_path = f"{STATION_CONSTITUENTS_DIR.rstrip('/')}/coefs_{station_id}.parquet"
-    else:
-        # For local paths, use Path operations
-        from pathlib import Path
-        coef_path = str(Path(STATION_CONSTITUENTS_DIR) / f"coefs_{station_id}.parquet")
+    coef_path = os.path.join(STATION_CONSTITUENTS_DIR, f"coefs_{station_id}.parquet")
 
     # Load the Parquet file with constituent data
     # Polars will raise an error if the file doesn't exist
     try:
         df = pl.read_parquet(coef_path, storage_options=settings.storage_options)
+        # Read parquet metadata directly
+        metadata = pl.read_parquet_metadata(
+            coef_path, storage_options=settings.storage_options
+        )
+        metadata = metadata or {}
     except Exception as e:
         raise HTTPException(
             status_code=404,
             detail=f"No tide model available for station {station_id}",
         ) from e
 
-    # Read metadata from Parquet file metadata
-    if settings.is_s3_data:
-        import pyarrow.fs as pafs
-        s3_fs = pafs.S3FileSystem(anonymous=True)
-        parquet_file = pq.ParquetFile(coef_path.replace("s3://", ""), filesystem=s3_fs)
-    else:
-        parquet_file = pq.ParquetFile(coef_path)
-    metadata = parquet_file.schema_arrow.metadata or {}
-
     # Extract station-level metadata
-    mean = float(metadata.get(b"mean", b"0.0").decode())
-    slope = float(metadata.get(b"slope", b"0.0").decode())
-    reftime = float(metadata.get(b"reftime", b"0.0").decode())
-    latitude = float(metadata.get(b"latitude", b"0.0").decode())
-    opt_data = json.loads(metadata.get(b"opt", b"{}").decode())
+    mean = float(metadata.get("mean", "0.0"))
+    slope = float(metadata.get("slope", "0.0"))
+    reftime = float(metadata.get("reftime", "0.0"))
+    latitude = float(metadata.get("latitude", "0.0"))
+    opt_data = json.loads(metadata.get("opt", "{}"))
 
     # Reconstruct the utide coefficient structure
     coef = utide.utilities.Bunch()
