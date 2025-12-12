@@ -113,7 +113,7 @@ SOURCE_CONFIG=$(cat <<EOF
                 "FAST_TIDE_PREDICTION_AUTH_USERNAME": "admin",
                 "FAST_TIDE_PREDICTION_AUTH_PASSWORD": "admin",
                 "FAST_TIDE_PREDICTION_STATION_DATA_PATH": "s3://fast-tide-prediction-data-aa21bk/station_data.parquet",
-                "FAST_TIDE_PREDICTION_STATION_CONSTITUENTS_DIR": "s3://fast-tide-prediction-data-aa21bk/station_constituents/",
+                "FAST_TIDE_PREDICTION_STATION_CONSTITUENTS_DIR": "s3://fast-tide-prediction-data-aa21bk/station_constituents/"
             }
         }
     }
