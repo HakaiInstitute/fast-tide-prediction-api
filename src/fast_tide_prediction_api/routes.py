@@ -3,7 +3,7 @@ from typing import Annotated
 
 import plotly.express as px
 import polars as pl
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Path, Query
 from fastapi.responses import HTMLResponse
 
 from .models import (
@@ -53,10 +53,10 @@ def get_stations(
     summary="Obtains a particular station by its identifier",
 )
 def get_station(
-    station: Annotated[Station, Depends(Station.from_station_id)],
+    station_id: Annotated[str, Path(description="The id of the station")],
 ) -> Station:
     """Obtains a particular station by its identifier."""
-    return station
+    return Station.from_station_id(station_id)
 
 
 @router.get(
@@ -66,7 +66,7 @@ def get_station(
     summary="Retrieves time series data",
 )
 def get_station_data(
-    coef: Annotated[TideCoefficients, Depends(TideCoefficients.from_station_id)],
+    station_id: Annotated[str, Path(description="The id of the station")],
     start_time: Annotated[
         datetime,
         Query(
@@ -88,6 +88,8 @@ def get_station_data(
     ] = Resolution.FIFTEEN_MINUTES,
 ) -> list[TideDataPoint]:
     """Retrieves time series data using filters for time span, resolution, and code."""
+    coef = TideCoefficients.from_station_id(station_id)
+
     if start_time >= end_time:
         raise HTTPException(
             status_code=400, detail="Start time must be before end time"
@@ -112,10 +114,12 @@ def get_station_data(
     summary="Retrieves time series data at arbitrary datetime points",
 )
 def post_station_data(
-    coef: Annotated[TideCoefficients, Depends(TideCoefficients.from_station_id)],
+    station_id: Annotated[str, Path(description="The id of the station")],
     request: TidePredictionRequest,
 ) -> list[TideDataPoint]:
     """Retrieves time series data at arbitrary datetime points."""
+    coef = TideCoefficients.from_station_id(station_id)
+
     if not request.event_dates:
         raise HTTPException(
             status_code=400, detail="At least one datetime must be provided"
@@ -131,8 +135,7 @@ def post_station_data(
     summary="Retrieves time series data and plots it",
 )
 def plot_station_data(
-    station: Annotated[Station, Depends(Station.from_station_id)],
-    coef: Annotated[TideCoefficients, Depends(TideCoefficients.from_station_id)],
+    station_id: Annotated[str, Path(description="The id of the station")],
     start_time: Annotated[
         datetime,
         Query(
@@ -157,8 +160,11 @@ def plot_station_data(
     ] = False,
 ):
     """Retrieves time series data using filters for time span, resolution, and code."""
-    data = get_station_data(coef, start_time, end_time, resolution)
+    station = Station.from_station_id(station_id)
+
+    data = get_station_data(station_id, start_time, end_time, resolution)
     df = pl.DataFrame(data)
+
     fig = px.line(
         df,
         x="event_date",
