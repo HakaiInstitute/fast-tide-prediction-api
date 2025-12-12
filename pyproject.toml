@@ -9,6 +9,7 @@ dependencies = [
     "polars>=1.36.1",
     "pydantic>=2.12.5",
     "pyarrow>=19.0.0",
+    "pydantic-settings>=2.12.0",
 ]
 
 [dependency-groups]

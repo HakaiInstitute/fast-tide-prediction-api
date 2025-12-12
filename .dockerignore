@@ -1,6 +1,3 @@
-# Scripts directory (not needed in Lambda)
-scripts/
-
 # Python cache
 __pycache__/
 *.pyc
@@ -49,10 +46,14 @@ test_*/
 .env.*
 *.log
 
-# Serverless
-.serverless/
-serverless.yml
-
 # Docker
 Dockerfile
 .dockerignore
+
+# Scripts directory
+src/scripts/
+
+# Data should be loaded from S3 in prod
+data/
+
+prefect.toml

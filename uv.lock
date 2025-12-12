@@ -424,6 +424,7 @@ dependencies = [
     { name = "polars" },
     { name = "pyarrow" },
     { name = "pydantic" },
+    { name = "pydantic-settings" },
     { name = "utide" },
 ]
 
@@ -442,6 +443,7 @@ requires-dist = [
     { name = "polars", specifier = ">=1.36.1" },
     { name = "pyarrow", specifier = ">=19.0.0" },
     { name = "pydantic", specifier = ">=2.12.5" },
+    { name = "pydantic-settings", specifier = ">=2.12.0" },
     { name = "utide", specifier = ">=0.3.1" },
 ]
 

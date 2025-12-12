@@ -12,6 +12,16 @@ class Resolution(str, Enum):
     SIXTY_MINUTES = "SIXTY_MINUTES"
 
 
+# Resolution to minutes mapping
+RESOLUTION_MINUTES = {
+    Resolution.ONE_MINUTE: 1,
+    Resolution.THREE_MINUTES: 3,
+    Resolution.FIVE_MINUTES: 5,
+    Resolution.FIFTEEN_MINUTES: 15,
+    Resolution.SIXTY_MINUTES: 60,
+}
+
+
 class Station(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,

@@ -1,37 +1,51 @@
-# Build stage: Install dependencies
-FROM public.ecr.aws/lambda/python:3.13 AS builder
+# First, build the application in the `/app` directory.
+# See `Dockerfile` for details.
+FROM ghcr.io/astral-sh/uv:python3.13-bookworm-slim AS builder
+ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy
 
-# Install uv
-COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
+# Omit development dependencies
+ENV UV_NO_DEV=1
 
-# Set working directory
-WORKDIR /build
+# Disable Python downloads, because we want to use the system interpreter
+# across both images. If using a managed Python version, it needs to be
+# copied from the build image into the final image; see `standalone.Dockerfile`
+# for an example.
+ENV UV_PYTHON_DOWNLOADS=0
 
-# Copy dependency files
-COPY pyproject.toml uv.lock ./
-
-# Create a virtual environment and install dependencies
-# Using venv allows us to copy just what we need to final stage
-# Cache mount speeds up rebuilds by persisting uv's download cache
+WORKDIR /app
 RUN --mount=type=cache,target=/root/.cache/uv \
-    uv venv /build/venv && \
-    uv sync --frozen --no-install-project --no-dev
+    --mount=type=bind,source=uv.lock,target=uv.lock \
+    --mount=type=bind,source=pyproject.toml,target=pyproject.toml \
+    uv sync --locked --no-install-project
+COPY pyproject.toml uv.lock /app/
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv sync --locked
 
-# Final stage: Minimal runtime image
-FROM public.ecr.aws/lambda/python:3.13
-LABEL authors="taylor.denouden"
 
-# Copy installed dependencies from builder
-COPY --from=builder /build/venv/lib/python3.13/site-packages/ /var/lang/lib/python3.13/site-packages/
+# Then, use a final image without uv
+FROM python:3.13-slim-bookworm
+# It is important to use the image that matches the builder, as the path to the
+# Python executable must be the same, e.g., using `python:3.11-slim-bookworm`
+# will fail.
 
-# Set working directory
-WORKDIR ${LAMBDA_TASK_ROOT}
+# Setup a non-root user
+RUN groupadd --system --gid 999 nonroot \
+ && useradd --system --gid 999 --uid 999 --create-home nonroot
 
-# Copy the public data (tide constituents and station metadata)
-COPY public/ ${LAMBDA_TASK_ROOT}/public/
+# Copy the application from the builder
+COPY --from=builder --chown=nonroot:nonroot /app /app
 
-# Copy the FastAPI app source code
-COPY src/ ${LAMBDA_TASK_ROOT}/src/
+# Place executables in the environment at the front of the path
+ENV PATH="/app/.venv/bin:$PATH"
 
-# Run the prod server
-CMD ["fastapi", "run", "src.fast_tide_predictions_api.main"]
+# Use the non-root user to run our application
+USER nonroot
+
+# Use `/app` as the working directory
+WORKDIR /app
+
+# Copy source code
+COPY . /app
+
+# Run the FastAPI application by default
+CMD ["fastapi", "run", "--host", "0.0.0.0", "src/fast_tide_prediction_api/main.py"]

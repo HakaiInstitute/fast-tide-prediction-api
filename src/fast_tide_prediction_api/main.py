@@ -1,7 +1,6 @@
 import json
 import secrets
 from datetime import datetime, timedelta
-from pathlib import Path
 
 import polars as pl
 import pyarrow.parquet as pq
@@ -9,7 +8,18 @@ import utide
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 
-from .models import Resolution, Station, TideDataPoint, TidePredictionRequest
+from .models import (
+    RESOLUTION_MINUTES,
+    Resolution,
+    Station,
+    TideDataPoint,
+    TidePredictionRequest,
+)
+from .settings import Settings
+
+settings = Settings()
+STATION_CONSTITUENTS_DIR = settings.station_constituents_dir
+STATION_DATA_PATH = settings.station_data_path
 
 app = FastAPI(
     openapi_tags=[
@@ -32,8 +42,12 @@ security = HTTPBasic()
 
 def verify_credentials(credentials: HTTPBasicCredentials = Depends(security)) -> str:
     """Verify HTTP Basic Auth credentials."""
-    correct_username = secrets.compare_digest(credentials.username, "hakai")
-    correct_password = secrets.compare_digest(credentials.password, "Calvert")
+    correct_username = secrets.compare_digest(
+        credentials.username, settings.auth_username
+    )
+    correct_password = secrets.compare_digest(
+        credentials.password, settings.auth_password
+    )
 
     if not (correct_username and correct_password):
         raise HTTPException(
@@ -44,21 +58,11 @@ def verify_credentials(credentials: HTTPBasicCredentials = Depends(security)) ->
     return credentials.username
 
 
-STATION_DATA_PATH = Path(__file__).parents[2] / "public" / "station_data.parquet"
-STATION_CONSTITUENTS_DIR = Path(__file__).parents[2] / "public" / "station_constituents"
-
 # Load station data once at module level for Lambda warm starts
 # Use lazy loading for efficient filtering
-STATIONS_LAZY = pl.scan_parquet(STATION_DATA_PATH).sort("officialName")
-
-# Resolution to minutes mapping
-RESOLUTION_MINUTES = {
-    Resolution.ONE_MINUTE: 1,
-    Resolution.THREE_MINUTES: 3,
-    Resolution.FIVE_MINUTES: 5,
-    Resolution.FIFTEEN_MINUTES: 15,
-    Resolution.SIXTY_MINUTES: 60,
-}
+STATIONS_LAZY = pl.scan_parquet(
+    STATION_DATA_PATH, storage_options=settings.storage_options
+).sort("officialName")
 
 
 def _validate_station_exists(station_id: str) -> None:
@@ -70,18 +74,32 @@ def _validate_station_exists(station_id: str) -> None:
 
 def _load_station_coefficients(station_id: str) -> utide.utilities.Bunch:
     """Load tide coefficients for a station from Parquet file."""
-    coef_path = STATION_CONSTITUENTS_DIR / f"coefs_{station_id}.parquet"
-    if not coef_path.exists():
+    # Construct path differently for S3 vs local filesystem
+    if settings.is_s3_data:
+        # For S3 URLs, use string concatenation
+        coef_path = f"{STATION_CONSTITUENTS_DIR.rstrip('/')}/coefs_{station_id}.parquet"
+    else:
+        # For local paths, use Path operations
+        from pathlib import Path
+        coef_path = str(Path(STATION_CONSTITUENTS_DIR) / f"coefs_{station_id}.parquet")
+
+    # Load the Parquet file with constituent data
+    # Polars will raise an error if the file doesn't exist
+    try:
+        df = pl.read_parquet(coef_path, storage_options=settings.storage_options)
+    except Exception as e:
         raise HTTPException(
             status_code=404,
             detail=f"No tide model available for station {station_id}",
-        )
-
-    # Load the Parquet file with constituent data
-    df = pl.read_parquet(coef_path)
+        ) from e
 
     # Read metadata from Parquet file metadata
-    parquet_file = pq.ParquetFile(coef_path)
+    if settings.is_s3_data:
+        import pyarrow.fs as pafs
+        s3_fs = pafs.S3FileSystem(anonymous=True)
+        parquet_file = pq.ParquetFile(coef_path.replace("s3://", ""), filesystem=s3_fs)
+    else:
+        parquet_file = pq.ParquetFile(coef_path)
     metadata = parquet_file.schema_arrow.metadata or {}
 
     # Extract station-level metadata

@@ -195,3 +195,7 @@ cython_debug/
 
 ### Claude Code
 .claude/
+
+
+### Computed data
+data/
