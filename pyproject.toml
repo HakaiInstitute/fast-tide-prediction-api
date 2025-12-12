@@ -8,7 +8,6 @@ dependencies = [
     "utide>=0.3.1",
     "polars>=1.36.1",
     "pydantic>=2.12.5",
-    "mangum>=0.19.0",
     "pyarrow>=19.0.0",
 ]
 

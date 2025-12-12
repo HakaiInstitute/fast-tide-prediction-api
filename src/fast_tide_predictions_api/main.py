@@ -6,7 +6,6 @@ import polars as pl
 import utide
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
-from mangum import Mangum
 
 from .models import Resolution, Station, TideDataPoint, TidePredictionRequest
 
@@ -251,6 +250,3 @@ def post_station_data(
 
 
 app.include_router(router)
-
-
-handler = Mangum(app)

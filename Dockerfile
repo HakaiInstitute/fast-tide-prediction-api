@@ -33,5 +33,5 @@ COPY public/ ${LAMBDA_TASK_ROOT}/public/
 # Copy the FastAPI app source code
 COPY src/ ${LAMBDA_TASK_ROOT}/src/
 
-# Set the handler (points to the Mangum handler in main.py)
-CMD ["src.fast_tide_predictions_api.main.handler"]
+# Run the prod server
+CMD ["fastapi", "run", "src.fast_tide_predictions_api.main"]
