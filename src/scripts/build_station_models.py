@@ -184,7 +184,7 @@ def save_coefficients(coefs, station):
 
 @task
 def get_time_series(station) -> tuple[str | None, str | None]:
-    time_series_available = dict((s["code"], s["id"]) for s in station["timeSeries"])
+    time_series_available = {s["code"]: s["id"] for s in station["timeSeries"]}
 
     if "wlp" in time_series_available.keys():
         return "wlp", time_series_available["wlp"]
@@ -204,7 +204,7 @@ def get_station_data_holdings(station):
     )
     res.raise_for_status()
     holdings = res.json()
-    return dict((h["timeSeriesId"], h["dataHoldings"]) for h in holdings)
+    return {h["timeSeriesId"]: h["dataHoldings"] for h in holdings}
 
 
 @task
@@ -259,9 +259,9 @@ def build_station_models():
     stations = get_stations()
     stations.sort(key=lambda s: s["officialName"])
 
-    existing_model_ids = set(
-        [s.stem[len("coefs_") :] for s in TIDE_COMPONENTS_DIR.glob("*.parquet")]
-    )
+    existing_model_ids = {
+        s.stem[len("coefs_") :] for s in TIDE_COMPONENTS_DIR.glob("*.parquet")
+    }
     print(len(stations))
 
     # Remove stations from list that are already processed

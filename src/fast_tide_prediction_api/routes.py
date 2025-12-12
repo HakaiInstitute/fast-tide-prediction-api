@@ -14,11 +14,7 @@ from .models import (
     TideDataPoint,
     TidePredictionRequest,
 )
-from .utils import (
-    load_stations_df,
-    predict_tides,
-    verify_credentials,
-)
+from .utils import load_stations_df, predict_tides
 
 router = APIRouter(prefix="/api/v1")
 
@@ -33,11 +29,10 @@ def get_stations(
     name: Annotated[
         str | None,
         Query(
-            description="Filter stations by name (case-insensitive substring match on officialName or alternativeName)",
+            description="Used to search for case-insensitive substring match on officialName or alternativeName",
         ),
     ] = None,
     stations: pl.LazyFrame = Depends(load_stations_df),
-    _: str = Depends(verify_credentials),
 ) -> list[Station]:
     """Retrieves all stations matching specified filters."""
     if name:
@@ -59,7 +54,6 @@ def get_stations(
 )
 def get_station(
     station: Annotated[Station, Depends(Station.from_station_id)],
-    _: str = Depends(verify_credentials),
 ) -> Station:
     """Obtains a particular station by its identifier."""
     return station
@@ -74,15 +68,24 @@ def get_station(
 def get_station_data(
     coef: Annotated[TideCoefficients, Depends(TideCoefficients.from_station_id)],
     start_time: Annotated[
-        datetime, Query(alias="from", description="Start time in ISO8601 format")
+        datetime,
+        Query(
+            alias="from",
+            description="Start date in ISO 8601 format UTC.",
+            example="2019-11-13T19:18:00Z",
+        ),
     ],
     end_time: Annotated[
-        datetime, Query(alias="to", description="End time in ISO8601 format")
+        datetime,
+        Query(
+            alias="to",
+            description="End date in ISO 8601 format UTC.",
+            example="2019-11-13T19:18:00Z",
+        ),
     ],
     resolution: Annotated[
-        Resolution, Query(description="Time resolution for predictions")
+        Resolution, Query(description="Resolution of time series data.")
     ] = Resolution.FIFTEEN_MINUTES,
-    _: str = Depends(verify_credentials),
 ) -> list[TideDataPoint]:
     """Retrieves time series data using filters for time span, resolution, and code."""
     if start_time >= end_time:
@@ -111,7 +114,6 @@ def get_station_data(
 def post_station_data(
     coef: Annotated[TideCoefficients, Depends(TideCoefficients.from_station_id)],
     request: TidePredictionRequest,
-    _: str = Depends(verify_credentials),
 ) -> list[TideDataPoint]:
     """Retrieves time series data at arbitrary datetime points."""
     if not request.event_dates:
@@ -132,21 +134,30 @@ def plot_station_data(
     station: Annotated[Station, Depends(Station.from_station_id)],
     coef: Annotated[TideCoefficients, Depends(TideCoefficients.from_station_id)],
     start_time: Annotated[
-        datetime, Query(alias="from", description="Start time in ISO8601 format")
+        datetime,
+        Query(
+            alias="from",
+            description="Start date in ISO 8601 format UTC.",
+            example="2019-11-13T19:18:00Z",
+        ),
     ],
     end_time: Annotated[
-        datetime, Query(alias="to", description="End time in ISO8601 format")
+        datetime,
+        Query(
+            alias="to",
+            description="End date in ISO 8601 format UTC.",
+            example="2019-11-13T19:18:00Z",
+        ),
     ],
     resolution: Annotated[
-        Resolution, Query(description="Time resolution for predictions")
+        Resolution, Query(description="Resolution of time series data.")
     ] = Resolution.FIFTEEN_MINUTES,
     div_only: Annotated[
-        bool, Query(description="Return just an HTML div element")
+        bool, Query(description="Return an HTML div element instead of complete page.")
     ] = False,
-    username: str = Depends(verify_credentials),
 ):
     """Retrieves time series data using filters for time span, resolution, and code."""
-    data = get_station_data(coef, start_time, end_time, resolution, username)
+    data = get_station_data(coef, start_time, end_time, resolution)
     df = pl.DataFrame(data)
     fig = px.line(
         df,

@@ -58,3 +58,4 @@ data/
 
 prefect.toml
 deploy.sh
+.pre-commit-config.yaml

@@ -20,4 +20,5 @@ dev = [
     "numpy>=2.3.5",
     "plotly>=6.5.0",
     "prefect>=3.6.5",
+    "pre-commit>=4.5.0",
 ]
