@@ -16,6 +16,12 @@ from .settings import Settings
 NpArray = Annotated[np.ndarray, Field()]
 
 
+StationNotFound = HTTPException(
+    status_code=404,
+    detail="Station not found",
+)
+
+
 class _CamelModel(BaseModel):
     """Base model with camelCase alias generation for API serialization."""
 
@@ -62,6 +68,22 @@ class Station(_CamelModel):
         """Convert empty strings to None."""
         return None if v == "" else v
 
+    @classmethod
+    def from_station_id(cls, station_id: str) -> Self:
+        settings = Settings()
+
+        stations_raw = (
+            pl.scan_parquet(
+                settings.station_data_path, storage_options=settings.storage_options
+            )
+            .filter(pl.col("id") == station_id)
+            .collect()
+        )
+        if len(stations_raw) == 0:
+            raise StationNotFound
+        station = stations_raw.to_dicts()[0]
+        return cls(**station)
+
 
 class TideDataPoint(_CamelModel):
     event_date: datetime
@@ -71,7 +93,9 @@ class TideDataPoint(_CamelModel):
 class TidePredictionRequest(_CamelModel):
     """Request model for POST endpoint with arbitrary datetime list."""
 
-    event_dates: Annotated[list[datetime], Field(description="List of ISO8601 datetime strings")]
+    event_dates: Annotated[
+        list[datetime], Field(description="List of ISO8601 datetime strings")
+    ]
 
 
 class _CoeffOpt(BaseModel):
@@ -113,10 +137,9 @@ class TideCoefficients(_NumpyModel):
     aux: _CoeffAux
 
     @classmethod
-    def from_station_id(cls, station_id: str, settings: Settings | None = None) -> Self:
+    def from_station_id(cls, station_id: str) -> Self:
         """Load tide coefficients for a station from Parquet file."""
-        if settings is None:
-            settings = Settings()
+        settings = Settings()
 
         coef_path = os.path.join(
             settings.station_constituents_dir, f"coefs_{station_id}.parquet"
@@ -131,10 +154,7 @@ class TideCoefficients(_NumpyModel):
                 or {}
             )
         except Exception as e:
-            raise HTTPException(
-                status_code=404,
-                detail=f"No tide model available for station {station_id}",
-            ) from e
+            raise StationNotFound from e
 
         return cls(
             constituent_name=df["constituent_name"].to_numpy(),
