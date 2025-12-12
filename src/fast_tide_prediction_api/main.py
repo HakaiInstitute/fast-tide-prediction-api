@@ -2,8 +2,6 @@ import json
 import os
 import secrets
 from datetime import datetime, timedelta
-from pathlib import Path
-
 import polars as pl
 import utide
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query
@@ -149,9 +147,22 @@ def _predict_tides(coef_data: dict, time_array: list[datetime]) -> list[TideData
     tags=["stations"],
     summary="Retrieves all stations",
 )
-def get_stations(username: str = Depends(verify_credentials)):
+def get_stations(
+    username: str = Depends(verify_credentials),
+    name: str | None = Query(
+        default=None,
+        description="Filter stations by name (case-insensitive substring match on officialName or alternativeName)",
+    ),
+):
     """Retrieves all stations matching specified filters."""
-    stations = [Station(**row) for row in STATIONS_LAZY.collect().to_dicts()]
+    query = STATIONS_LAZY
+    if name:
+        pattern = f"(?i){name}"
+        query = query.filter(
+            pl.col("officialName").str.contains(pattern)
+            | pl.col("alternativeName").str.contains(pattern)
+        )
+    stations = [Station(**row) for row in query.collect().to_dicts()]
     return stations
 
 
