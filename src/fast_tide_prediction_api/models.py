@@ -1,7 +1,31 @@
+import json
+import os
 from datetime import datetime
 from enum import Enum
+from typing import Annotated, Any, Self
 
+import numpy as np
+import polars as pl
+from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic.alias_generators import to_camel
+
+from .settings import Settings
+
+# Type alias for numpy arrays in Pydantic models
+NpArray = Annotated[np.ndarray, Field()]
+
+
+class _CamelModel(BaseModel):
+    """Base model with camelCase alias generation for API serialization."""
+
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+
+class _NumpyModel(BaseModel):
+    """Base model that allows numpy array fields."""
+
+    model_config = ConfigDict(arbitrary_types_allowed=True, populate_by_name=True)
 
 
 class Resolution(str, Enum):
@@ -22,41 +46,108 @@ RESOLUTION_MINUTES = {
 }
 
 
-class Station(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-
+class Station(_CamelModel):
     id: str
     code: str
-    official_name: str = Field(alias="officialName")
+    official_name: str
     operating: bool
     latitude: float
     longitude: float
     type: str
-    alternative_name: str | None = Field(default=None, alias="alternativeName")
+    alternative_name: str | None = None
 
     @field_validator("alternative_name", mode="before")
     @classmethod
     def empty_string_to_none(cls, v: str | None) -> str | None:
         """Convert empty strings to None."""
-        if v == "":
-            return None
-        return v
+        return None if v == "" else v
 
 
-class TideDataPoint(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-
-    event_date: datetime = Field(alias="eventDate")
+class TideDataPoint(_CamelModel):
+    event_date: datetime
     value: float
 
 
-class TidePredictionRequest(BaseModel):
+class TidePredictionRequest(_CamelModel):
     """Request model for POST endpoint with arbitrary datetime list."""
 
-    event_dates: list[datetime] = Field(
-        ..., description="List of ISO8601 datetime strings", alias="eventDates"
-    )
+    event_dates: Annotated[list[datetime], Field(description="List of ISO8601 datetime strings")]
+
+
+class _CoeffOpt(BaseModel):
+    """Options used during utide harmonic analysis."""
+
+    twodim: bool = False
+    gwchlint: bool = False
+    gwchnone: bool = False
+    nodiagn: int = 0
+    nodsatlint: int = 0
+    nodsatnone: int = 0
+    notrend: bool = False
+    prefilt: list[Any] = []
+
+
+class _CoeffAux(_NumpyModel):
+    """Auxiliary data for utide coefficient reconstruction."""
+
+    frq: Annotated[NpArray, Field(alias="frequency")]
+    lind: NpArray
+    reftime: float
+    lat: Annotated[float, Field(alias="latitude")]
+    opt: _CoeffOpt
+
+
+class TideCoefficients(_NumpyModel):
+    """Tide coefficients loaded from a station's parquet file.
+
+    This model stores the utide coefficient structure needed for tide reconstruction.
+    Use the `from_station_id` class method to load coefficients for a specific station.
+    """
+
+    name: Annotated[NpArray, Field(alias="constituent_name")]
+    A: Annotated[NpArray, Field(alias="amplitude")]
+    g: Annotated[NpArray, Field(alias="phase")]
+    A_ci: Annotated[NpArray, Field(alias="amplitude_ci")]
+    mean: float
+    slope: float
+    aux: _CoeffAux
+
+    @classmethod
+    def from_station_id(cls, station_id: str, settings: Settings | None = None) -> Self:
+        """Load tide coefficients for a station from Parquet file."""
+        if settings is None:
+            settings = Settings()
+
+        coef_path = os.path.join(
+            settings.station_constituents_dir, f"coefs_{station_id}.parquet"
+        )
+
+        try:
+            df = pl.read_parquet(coef_path, storage_options=settings.storage_options)
+            metadata = (
+                pl.read_parquet_metadata(
+                    coef_path, storage_options=settings.storage_options
+                )
+                or {}
+            )
+        except Exception as e:
+            raise HTTPException(
+                status_code=404,
+                detail=f"No tide model available for station {station_id}",
+            ) from e
+
+        return cls(
+            constituent_name=df["constituent_name"].to_numpy(),
+            amplitude=df["amplitude"].to_numpy(),
+            phase=df["phase"].to_numpy(),
+            amplitude_ci=df["amplitude_ci"].to_numpy(),
+            mean=float(metadata.get("mean", "0.0")),
+            slope=float(metadata.get("slope", "0.0")),
+            aux=_CoeffAux(
+                frequency=df["frequency"].to_numpy(),
+                lind=df["lind"].to_numpy(),
+                reftime=float(metadata.get("reftime", "0.0")),
+                latitude=float(metadata.get("latitude", "0.0")),
+                opt=_CoeffOpt(**json.loads(metadata.get("opt", "{}"))),
+            ),
+        )

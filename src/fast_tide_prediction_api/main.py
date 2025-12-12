@@ -1,8 +1,5 @@
-import json
-import os
 import secrets
 from datetime import datetime, timedelta
-from typing import Any
 
 import polars as pl
 import utide
@@ -13,13 +10,13 @@ from .models import (
     RESOLUTION_MINUTES,
     Resolution,
     Station,
+    TideCoefficients,
     TideDataPoint,
     TidePredictionRequest,
 )
 from .settings import Settings
 
 settings = Settings()
-STATION_CONSTITUENTS_DIR = settings.station_constituents_dir
 STATION_DATA_PATH = settings.station_data_path
 
 app = FastAPI(
@@ -71,67 +68,6 @@ def _validate_station_exists(station_id: str) -> None:
     station_df = STATIONS_LAZY.filter(pl.col("id") == station_id).collect()
     if station_df.height == 0:
         raise HTTPException(status_code=404, detail=f"Station {station_id} not found")
-
-
-def _load_station_coefficients(station_id: str) -> dict[str, Any]:
-    """Load tide coefficients for a station from Parquet file."""
-    coef_path = os.path.join(STATION_CONSTITUENTS_DIR, f"coefs_{station_id}.parquet")
-
-    # Load the Parquet file with constituent data
-    # Polars will raise an error if the file doesn't exist
-    try:
-        df = pl.read_parquet(coef_path, storage_options=settings.storage_options)
-        # Read parquet metadata
-        metadata = pl.read_parquet_metadata(
-            coef_path, storage_options=settings.storage_options
-        )
-        metadata = metadata or {}
-    except Exception as e:
-        raise HTTPException(
-            status_code=404,
-            detail=f"No tide model available for station {station_id}",
-        ) from e
-
-    # Extract station-level metadata
-    mean = float(metadata.get("mean", "0.0"))
-    slope = float(metadata.get("slope", "0.0"))
-    reftime = float(metadata.get("reftime", "0.0"))
-    latitude = float(metadata.get("latitude", "0.0"))
-    opt_data = json.loads(metadata.get("opt", "{}"))
-
-    # Reconstruct opt structure
-    opt = {
-        "twodim": opt_data.get("twodim", False),
-        "gwchlint": opt_data.get("gwchlint", False),
-        "gwchnone": opt_data.get("gwchnone", False),
-        "nodiagn": opt_data.get("nodiagn", 0),
-        "nodsatlint": opt_data.get("nodsatlint", 0),
-        "nodsatnone": opt_data.get("nodsatnone", 0),
-        "notrend": opt_data.get("notrend", False),
-        "prefilt": opt_data.get("prefilt", []),
-    }
-
-    # Reconstruct aux structure with opt
-    aux = {
-        "frq": df["frequency"].to_numpy(),
-        "lind": df["lind"].to_numpy(),
-        "reftime": reftime,
-        "lat": latitude,
-        "opt": opt,
-    }
-
-    # Reconstruct the utide coefficient structure
-    coef = {
-        "name": df["constituent_name"].to_numpy(),
-        "A": df["amplitude"].to_numpy(),
-        "g": df["phase"].to_numpy(),
-        "A_ci": df["amplitude_ci"].to_numpy(),
-        "mean": mean,
-        "slope": slope,
-        "aux": aux,
-    }
-
-    return coef
 
 
 def _predict_tides(coef_data: dict, time_array: list[datetime]) -> list[TideDataPoint]:
@@ -207,7 +143,7 @@ def get_station_data(
 ):
     """Retrieves time series data using filters for time span, resolution, and code."""
     _validate_station_exists(station_id)
-    coef_data = _load_station_coefficients(station_id)
+    coef = TideCoefficients.from_station_id(station_id, settings)
 
     if start_time >= end_time:
         raise HTTPException(
@@ -223,7 +159,7 @@ def get_station_data(
         start_time + timedelta(minutes=i * minutes) for i in range(num_points)
     ]
 
-    return _predict_tides(coef_data, time_array)
+    return _predict_tides(coef.model_dump(), time_array)
 
 
 @router.post(
@@ -240,15 +176,14 @@ def post_station_data(
 ):
     """Retrieves time series data at arbitrary datetime points."""
     _validate_station_exists(station_id)
-    coef_data = _load_station_coefficients(station_id)
+    coef = TideCoefficients.from_station_id(station_id, settings)
 
-    # Parse all datetime strings
     if not request.event_dates:
         raise HTTPException(
             status_code=400, detail="At least one datetime must be provided"
         )
 
-    return _predict_tides(coef_data, request.event_dates)
+    return _predict_tides(coef.model_dump(), request.event_dates)
 
 
 app.include_router(router)
