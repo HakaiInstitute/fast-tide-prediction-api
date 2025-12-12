@@ -57,3 +57,4 @@ src/scripts/
 data/
 
 prefect.toml
+deploy.sh
