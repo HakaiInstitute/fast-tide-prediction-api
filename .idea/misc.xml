@@ -3,7 +3,7 @@
   <component name="Black">
     <option name="sdkName" value="uv (chs_reverse_engineering)" />
   </component>
-  <component name="ProjectRootManager" version="2" project-jdk-name="uv (chs_reverse_engineering)" project-jdk-type="Python SDK" />
+  <component name="ProjectRootManager" version="2" project-jdk-name="uv (fast-tide-prediction-api)" project-jdk-type="Python SDK" />
   <component name="PyreflyConfiguration">
     <option name="enabled" value="true" />
     <option name="executableDiscoveryMode" value="PATH" />

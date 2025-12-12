@@ -96,82 +96,6 @@ The API will be available at `http://127.0.0.1:8000`
 - API documentation: `http://127.0.0.1:8000/docs`
 - Alternative docs: `http://127.0.0.1:8000/redoc`
 
-## Deployment
-
-The API is configured for deployment to AWS Lambda using the Serverless Framework.
-
-### Prerequisites
-
-1. Install Serverless Framework:
-
-```bash
-npm install -g serverless
-```
-
-2. Configure AWS credentials:
-
-```bash
-aws configure
-```
-
-### Deploy to AWS
-
-```bash
-# Deploy to AWS Lambda
-serverless deploy
-
-# Deploy to a specific stage
-serverless deploy --stage production
-
-# View deployment info
-serverless info
-```
-
-The deployment uses a Docker image to package the API along with all tide constituent data files. The Lambda function is
-configured in `serverless.yml`.
-
-### Deployment Performance
-
-Docker-based Lambda deployments are typically **slower than zip-based deployments**. Expect 2-5 minutes per deployment
-due to:
-
-- Building the Docker image (multi-stage build)
-- Pushing ~150-300 MB image to AWS ECR
-- AWS Lambda pulling and updating the function
-
-#### Speed Optimization Tips
-
-1. **Enable Docker BuildKit** for better layer caching:
-   ```bash
-   export DOCKER_BUILDKIT=1
-   serverless deploy
-   ```
-
-2. **Code-only updates** (skips image rebuild):
-   ```bash
-   serverless deploy function -f api
-   ```
-
-3. **Local testing** to avoid unnecessary deployments:
-   ```bash
-   # Run FastAPI locally
-   fastapi dev ./src/fast_tide_predictions_api/main.py
-
-   # Or invoke locally with Serverless
-   serverless invoke local -f api
-   ```
-
-4. **Profile your deployment** to identify bottlenecks:
-   ```bash
-   time serverless deploy
-   ```
-
-### Remove Deployment
-
-```bash
-serverless remove
-```
-
 ## Project Structure
 
 ```
@@ -189,7 +113,6 @@ serverless remove
 │   ├── station_constituents/       # Harmonic coefficients (Parquet)
 │   └── station_data.parquet        # Station metadata
 ├── Dockerfile                      # Lambda deployment image
-├── serverless.yml                  # Serverless Framework config
 └── pyproject.toml                  # Project dependencies
 ```
 
