@@ -2,6 +2,8 @@ import json
 import os
 import secrets
 from datetime import datetime, timedelta
+from typing import Any
+
 import polars as pl
 import utide
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query
@@ -71,7 +73,7 @@ def _validate_station_exists(station_id: str) -> None:
         raise HTTPException(status_code=404, detail=f"Station {station_id} not found")
 
 
-def _load_station_coefficients(station_id: str) -> utide.utilities.Bunch:
+def _load_station_coefficients(station_id: str) -> dict[str, Any]:
     """Load tide coefficients for a station from Parquet file."""
     coef_path = os.path.join(STATION_CONSTITUENTS_DIR, f"coefs_{station_id}.parquet")
 
@@ -79,7 +81,7 @@ def _load_station_coefficients(station_id: str) -> utide.utilities.Bunch:
     # Polars will raise an error if the file doesn't exist
     try:
         df = pl.read_parquet(coef_path, storage_options=settings.storage_options)
-        # Read parquet metadata directly
+        # Read parquet metadata
         metadata = pl.read_parquet_metadata(
             coef_path, storage_options=settings.storage_options
         )
@@ -97,35 +99,37 @@ def _load_station_coefficients(station_id: str) -> utide.utilities.Bunch:
     latitude = float(metadata.get("latitude", "0.0"))
     opt_data = json.loads(metadata.get("opt", "{}"))
 
-    # Reconstruct the utide coefficient structure
-    coef = utide.utilities.Bunch()
-    coef["name"] = df["constituent_name"].to_numpy()
-    coef["A"] = df["amplitude"].to_numpy()
-    coef["g"] = df["phase"].to_numpy()
-    coef["A_ci"] = df["amplitude_ci"].to_numpy()
-    coef["mean"] = mean
-    coef["slope"] = slope
+    # Reconstruct opt structure
+    opt = {
+        "twodim": opt_data.get("twodim", False),
+        "gwchlint": opt_data.get("gwchlint", False),
+        "gwchnone": opt_data.get("gwchnone", False),
+        "nodiagn": opt_data.get("nodiagn", 0),
+        "nodsatlint": opt_data.get("nodsatlint", 0),
+        "nodsatnone": opt_data.get("nodsatnone", 0),
+        "notrend": opt_data.get("notrend", False),
+        "prefilt": opt_data.get("prefilt", []),
+    }
 
     # Reconstruct aux structure with opt
-    aux = utide.utilities.Bunch()
-    aux["frq"] = df["frequency"].to_numpy()
-    aux["lind"] = df["lind"].to_numpy()
-    aux["reftime"] = reftime
-    aux["lat"] = latitude
+    aux = {
+        "frq": df["frequency"].to_numpy(),
+        "lind": df["lind"].to_numpy(),
+        "reftime": reftime,
+        "lat": latitude,
+        "opt": opt,
+    }
 
-    # Reconstruct opt structure
-    opt = utide.utilities.Bunch()
-    opt["twodim"] = opt_data.get("twodim", False)
-    opt["gwchlint"] = opt_data.get("gwchlint", False)
-    opt["gwchnone"] = opt_data.get("gwchnone", False)
-    opt["nodiagn"] = opt_data.get("nodiagn", 0)
-    opt["nodsatlint"] = opt_data.get("nodsatlint", 0)
-    opt["nodsatnone"] = opt_data.get("nodsatnone", 0)
-    opt["notrend"] = opt_data.get("notrend", False)
-    opt["prefilt"] = opt_data.get("prefilt", [])
-    aux["opt"] = opt
-
-    coef["aux"] = aux
+    # Reconstruct the utide coefficient structure
+    coef = {
+        "name": df["constituent_name"].to_numpy(),
+        "A": df["amplitude"].to_numpy(),
+        "g": df["phase"].to_numpy(),
+        "A_ci": df["amplitude_ci"].to_numpy(),
+        "mean": mean,
+        "slope": slope,
+        "aux": aux,
+    }
 
     return coef
 
@@ -134,10 +138,7 @@ def _predict_tides(coef_data: dict, time_array: list[datetime]) -> list[TideData
     """Generate tide predictions for given times using utide."""
     tide = utide.reconstruct(time_array, coef_data, verbose=False)
 
-    return [
-        TideDataPoint(event_date=t.isoformat().replace("+00:00", "Z"), value=float(h))
-        for t, h in zip(time_array, tide.h)
-    ]
+    return [TideDataPoint(event_date=t, value=h) for t, h in zip(time_array, tide.h)]
 
 
 @router.get(
