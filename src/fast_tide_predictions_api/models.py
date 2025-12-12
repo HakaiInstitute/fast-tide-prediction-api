@@ -1,3 +1,4 @@
+from datetime import datetime
 from enum import Enum
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -39,11 +40,13 @@ class TideDataPoint(BaseModel):
         populate_by_name=True,
     )
 
-    event_date: str = Field(alias="eventDate")
+    event_date: datetime = Field(alias="eventDate")
     value: float
 
 
 class TidePredictionRequest(BaseModel):
     """Request model for POST endpoint with arbitrary datetime list."""
 
-    datetimes: list[str] = Field(..., description="List of ISO8601 datetime strings")
+    event_dates: list[datetime] = Field(
+        ..., description="List of ISO8601 datetime strings", alias="eventDates"
+    )

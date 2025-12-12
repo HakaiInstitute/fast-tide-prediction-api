@@ -1,8 +1,10 @@
+import json
 import secrets
 from datetime import datetime, timedelta
 from pathlib import Path
 
 import polars as pl
+import pyarrow.parquet as pq
 import utide
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
@@ -72,10 +74,6 @@ def _validate_station_exists(station_id: str) -> None:
 
 def _load_station_coefficients(station_id: str) -> utide.utilities.Bunch:
     """Load tide coefficients for a station from Parquet file."""
-    import json
-
-    import pyarrow.parquet as pq
-
     coef_path = STATION_CONSTITUENTS_DIR / f"coefs_{station_id}.parquet"
     if not coef_path.exists():
         raise HTTPException(
@@ -130,16 +128,6 @@ def _load_station_coefficients(station_id: str) -> utide.utilities.Bunch:
     return coef
 
 
-def _parse_datetime(dt_str: str) -> datetime:
-    """Parse an ISO8601 datetime string."""
-    try:
-        return datetime.fromisoformat(dt_str.replace("Z", "+00:00"))
-    except ValueError as e:
-        raise HTTPException(
-            status_code=400, detail=f"Invalid datetime format: {str(e)}"
-        )
-
-
 def _predict_tides(coef_data: dict, time_array: list[datetime]) -> list[TideDataPoint]:
     """Generate tide predictions for given times using utide."""
     tide = utide.reconstruct(time_array, coef_data, verbose=False)
@@ -190,8 +178,12 @@ def get_station(station_id: str, username: str = Depends(verify_credentials)):
 )
 def get_station_data(
     station_id: str,
-    from_: str = Query(..., alias="from", description="Start time in ISO8601 format"),
-    to: str = Query(..., description="End time in ISO8601 format"),
+    start_time: datetime = Query(
+        ..., alias="from", description="Start time in ISO8601 format"
+    ),
+    end_time: datetime = Query(
+        ..., alias="to", description="End time in ISO8601 format"
+    ),
     resolution: Resolution = Query(
         Resolution.FIFTEEN_MINUTES, description="Time resolution for predictions"
     ),
@@ -200,10 +192,6 @@ def get_station_data(
     """Retrieves time series data using filters for time span, resolution, and code."""
     _validate_station_exists(station_id)
     coef_data = _load_station_coefficients(station_id)
-
-    # Parse datetime strings
-    start_time = _parse_datetime(from_)
-    end_time = _parse_datetime(to)
 
     if start_time >= end_time:
         raise HTTPException(
@@ -239,14 +227,12 @@ def post_station_data(
     coef_data = _load_station_coefficients(station_id)
 
     # Parse all datetime strings
-    time_array = [_parse_datetime(dt) for dt in request.datetimes]
-
-    if not time_array:
+    if not request.event_dates:
         raise HTTPException(
             status_code=400, detail="At least one datetime must be provided"
         )
 
-    return _predict_tides(coef_data, time_array)
+    return _predict_tides(coef_data, request.event_dates)
 
 
 app.include_router(router)
