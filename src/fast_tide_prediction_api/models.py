@@ -2,24 +2,19 @@ import json
 import os
 from datetime import datetime
 from enum import Enum
+from functools import lru_cache
 from typing import Annotated, Any, Self
 
 import numpy as np
 import polars as pl
-from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from pydantic.alias_generators import to_camel
 
-from .settings import Settings
+from .exceptions import CoefficientsNotFoundError, StationNotFoundError
+from .settings import get_settings
 
 # Type alias for numpy arrays in Pydantic models
 NpArray = Annotated[np.ndarray, Field()]
-
-
-StationNotFound = HTTPException(
-    status_code=404,
-    detail="Station not found",
-)
 
 
 class _CamelModel(BaseModel):
@@ -70,8 +65,7 @@ class Station(_CamelModel):
 
     @classmethod
     def from_station_id(cls, station_id: str) -> Self:
-        settings = Settings()
-
+        settings = get_settings()
         stations_raw = (
             pl.scan_parquet(
                 settings.station_data_path, storage_options=settings.storage_options
@@ -80,7 +74,7 @@ class Station(_CamelModel):
             .collect()
         )
         if len(stations_raw) == 0:
-            raise StationNotFound
+            raise StationNotFoundError(station_id)
         station = stations_raw.to_dicts()[0]
         return cls(**station)
 
@@ -121,6 +115,55 @@ class _CoeffAux(_NumpyModel):
     opt: _CoeffOpt
 
 
+@lru_cache(maxsize=128)
+def _load_tide_coefficients_cached(
+    station_id: str, constituents_dir: str, storage_key: str
+) -> "TideCoefficients":
+    """Cached loader for tide coefficients.
+
+    Args:
+        station_id: Station identifier
+        constituents_dir: Directory containing coefficient files
+        storage_key: Hashable key representing storage options (e.g., "s3" or "local")
+
+    Returns:
+        TideCoefficients instance
+
+    Raises:
+        CoefficientsNotFoundError: If coefficient file not found or cannot be read
+
+    Caches up to 128 stations (~1MB) for improved performance.
+    """
+    coef_path = os.path.join(constituents_dir, f"coefs_{station_id}.parquet")
+
+    # Reconstruct storage_options from storage_key
+    storage_options = {"skip_signature": "true"} if storage_key == "s3" else {}
+
+    try:
+        df = pl.read_parquet(coef_path, storage_options=storage_options)
+        metadata = (
+            pl.read_parquet_metadata(coef_path, storage_options=storage_options) or {}
+        )
+    except Exception as e:
+        raise CoefficientsNotFoundError(station_id) from e
+
+    return TideCoefficients(
+        constituent_name=df["constituent_name"].to_numpy(),
+        amplitude=df["amplitude"].to_numpy(),
+        phase=df["phase"].to_numpy(),
+        amplitude_ci=df["amplitude_ci"].to_numpy(),
+        mean=float(metadata.get("mean", "0.0")),
+        slope=float(metadata.get("slope", "0.0")),
+        aux=_CoeffAux(
+            frequency=df["frequency"].to_numpy(),
+            lind=df["lind"].to_numpy(),
+            reftime=float(metadata.get("reftime", "0.0")),
+            latitude=float(metadata.get("latitude", "0.0")),
+            opt=_CoeffOpt(**json.loads(metadata.get("opt", "{}"))),
+        ),
+    )
+
+
 class TideCoefficients(_NumpyModel):
     """Tide coefficients loaded from a station's parquet file.
 
@@ -138,36 +181,12 @@ class TideCoefficients(_NumpyModel):
 
     @classmethod
     def from_station_id(cls, station_id: str) -> Self:
-        """Load tide coefficients for a station from Parquet file."""
-        settings = Settings()
+        """Load tide coefficients for a station from Parquet file (with caching)."""
+        settings = get_settings()
 
-        coef_path = os.path.join(
-            settings.station_constituents_dir, f"coefs_{station_id}.parquet"
-        )
+        # Create hashable storage key from settings
+        storage_key = "s3" if settings.is_s3_data else "local"
 
-        try:
-            df = pl.read_parquet(coef_path, storage_options=settings.storage_options)
-            metadata = (
-                pl.read_parquet_metadata(
-                    coef_path, storage_options=settings.storage_options
-                )
-                or {}
-            )
-        except Exception as e:
-            raise StationNotFound from e
-
-        return cls(
-            constituent_name=df["constituent_name"].to_numpy(),
-            amplitude=df["amplitude"].to_numpy(),
-            phase=df["phase"].to_numpy(),
-            amplitude_ci=df["amplitude_ci"].to_numpy(),
-            mean=float(metadata.get("mean", "0.0")),
-            slope=float(metadata.get("slope", "0.0")),
-            aux=_CoeffAux(
-                frequency=df["frequency"].to_numpy(),
-                lind=df["lind"].to_numpy(),
-                reftime=float(metadata.get("reftime", "0.0")),
-                latitude=float(metadata.get("latitude", "0.0")),
-                opt=_CoeffOpt(**json.loads(metadata.get("opt", "{}"))),
-            ),
+        return _load_tide_coefficients_cached(
+            station_id, settings.station_constituents_dir, storage_key
         )

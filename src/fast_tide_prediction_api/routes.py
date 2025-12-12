@@ -14,14 +14,11 @@ from .models import (
     TideDataPoint,
     TidePredictionRequest,
 )
-from .settings import Settings
 from .utils import (
     load_stations_df,
     predict_tides,
     verify_credentials,
 )
-
-settings = Settings()
 
 router = APIRouter(prefix="/api/v1")
 

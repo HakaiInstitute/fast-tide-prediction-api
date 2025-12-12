@@ -7,16 +7,17 @@ from fastapi import Depends, HTTPException
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 
 from .models import TideDataPoint
-from .settings import Settings
+from .settings import Settings, get_settings
 
 # Security setup
 security = HTTPBasic()
 
 
-def verify_credentials(credentials: HTTPBasicCredentials = Depends(security)) -> str:
+def verify_credentials(
+    credentials: HTTPBasicCredentials = Depends(security),
+    settings: Settings = Depends(get_settings),
+) -> str:
     """Verify HTTP Basic Auth credentials."""
-    settings = Settings()
-
     correct_username = secrets.compare_digest(
         credentials.username, settings.auth_username
     )
@@ -33,8 +34,8 @@ def verify_credentials(credentials: HTTPBasicCredentials = Depends(security)) ->
     return credentials.username
 
 
-def load_stations_df() -> pl.LazyFrame:
-    settings = Settings()
+def load_stations_df(settings: Settings = Depends(get_settings)) -> pl.LazyFrame:
+    """Load stations dataframe with settings dependency."""
     return pl.scan_parquet(
         settings.station_data_path, storage_options=settings.storage_options
     )
