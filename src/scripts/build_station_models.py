@@ -13,7 +13,7 @@ from prefect import flow, task
 from prefect.artifacts import create_table_artifact
 from prefect.client.orchestration import get_client
 
-from scripts.config import TIDE_COMPONENTS_DIR
+from .config import TIDE_COMPONENTS_DIR
 
 CONCURRENCY_LIMITS = {
     "chs-api": 1,

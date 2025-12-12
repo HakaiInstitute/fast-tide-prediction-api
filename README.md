@@ -66,7 +66,7 @@ This script will:
 Build the custom model for Hakai Pruth Bay station using local data:
 
 ```bash
-uv run --group scripts python scripts/build_hakaipruth_model.py --csv-path ./PruthTides2018_2025_15min.csv
+uv run --group scripts python scripts/build_hakaipruthbay_model.py --csv-path ./PruthTides2018_2025_15min.csv
 ```
 
 This uses a robust fitting method optimized for this specific location.
@@ -102,7 +102,7 @@ The API will be available at `http://127.0.0.1:8000`
 .
 ├── scripts/                        # Data processing scripts
 │   ├── build_station_models.py     # Main workflow for CHS stations
-│   ├── build_hakaipruth_model.py   # Custom workflow for Hakai Pruth
+│   ├── build_hakaipruthbay_model.py   # Custom workflow for Hakai Pruth
 │   ├── pull_station_data.py        # Station metadata extraction
 │   └── config.py                   # Shared configuration
 ├── src/

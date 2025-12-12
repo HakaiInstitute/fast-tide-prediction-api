@@ -44,12 +44,8 @@ def verify_credentials(credentials: HTTPBasicCredentials = Depends(security)) ->
     return credentials.username
 
 
-STATION_DATA_PATH = (
-    Path(__file__).parent.parent.parent / "public" / "station_data.parquet"
-)
-STATION_CONSTITUENTS_DIR = (
-    Path(__file__).parent.parent.parent / "public" / "station_constituents"
-)
+STATION_DATA_PATH = Path(__file__).parents[2] / "public" / "station_data.parquet"
+STATION_CONSTITUENTS_DIR = Path(__file__).parents[2] / "public" / "station_constituents"
 
 # Load station data once at module level for Lambda warm starts
 # Use lazy loading for efficient filtering

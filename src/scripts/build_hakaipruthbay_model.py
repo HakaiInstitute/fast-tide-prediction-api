@@ -9,13 +9,14 @@ This station uses custom data and custom utide parameters:
 
 import json
 from datetime import timedelta
+from pathlib import Path
 
 import polars as pl
 import pyarrow.parquet as pq
 import utide
 from prefect import flow, task
 
-from scripts.config import TIDE_COMPONENTS_DIR
+from .config import TIDE_COMPONENTS_DIR
 
 
 @task
@@ -66,7 +67,7 @@ def solve_pruth_coefs(df: pl.DataFrame) -> utide.utilities.Bunch:
 
 
 @task(tags=["disk"])
-def save_coefficients(coefs: utide.utilities.Bunch, station_id: str = "hakaipruth"):
+def save_coefficients(coefs: utide.utilities.Bunch, station_id: str = "hakaipruthbay"):
     """Save tide coefficients as Parquet for efficient loading."""
 
     # Extract essential fields for prediction
@@ -121,7 +122,9 @@ def save_coefficients(coefs: utide.utilities.Bunch, station_id: str = "hakaiprut
 
 
 @flow
-def build_hakaipruth_model(csv_path: str = "./PruthTides2018_2025_15min.csv"):
+def build_hakaipruthbay_model(
+    csv_path: str = str(Path(__file__).parent / "PruthTides2018_2025_15min.csv"),
+):
     """
     Build tide prediction model for Hakai Pruth Bay station.
 
@@ -137,7 +140,7 @@ def build_hakaipruth_model(csv_path: str = "./PruthTides2018_2025_15min.csv"):
     coefs = solve_pruth_coefs(df)
 
     # Save to Parquet format
-    save_coefficients(coefs, station_id="hakaipruth")
+    save_coefficients(coefs, station_id="hakaipruthbay")
 
     print("\n✓ Hakai Pruth Bay model complete")
 
@@ -150,9 +153,9 @@ if __name__ == "__main__":
     )
     parser.add_argument(
         "--csv-path",
-        default="./PruthTides2018_2025_15min.csv",
-        help="Path to CSV file with tide data (default: ./PruthTides2018_2025_15min.csv)",
+        default=str(Path(__file__).parent / "PruthTides2018_2025_15min.csv"),
+        help="Path to CSV file with tide data",
     )
 
     args = parser.parse_args()
-    build_hakaipruth_model(csv_path=args.csv_path)
+    build_hakaipruthbay_model(csv_path=args.csv_path)

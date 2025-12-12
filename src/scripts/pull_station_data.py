@@ -1,10 +1,10 @@
 import polars as pl
-from prefect import task, flow
+from prefect import flow, task
 from prefect.artifacts import create_table_artifact
 from prefect.assets import materialize
 
-from build_station_models import get_stations
-from scripts.config import STATION_DATA_FILE, TIDE_COMPONENTS_DIR
+from .build_station_models import get_stations
+from .config import STATION_DATA_FILE, TIDE_COMPONENTS_DIR
 
 
 @task
@@ -24,11 +24,11 @@ def save_station_data(stations: pl.DataFrame) -> str:
 
 
 @task
-def add_hakaipruth_station(stations: pl.DataFrame) -> pl.DataFrame:
+def add_hakaipruthbay_station(stations: pl.DataFrame) -> pl.DataFrame:
     """Add Hakai Pruth Bay custom station to the station list."""
-    hakaipruth = pl.DataFrame(
+    hakaipruthbay = pl.DataFrame(
         {
-            "id": ["hakaipruth"],
+            "id": ["hakaipruthbay"],
             "code": [99999],
             "officialName": ["Hakai Pruth Bay"],
             "latitude": [51.654504],
@@ -37,7 +37,7 @@ def add_hakaipruth_station(stations: pl.DataFrame) -> pl.DataFrame:
             "operating": [True],
         }
     )
-    return pl.concat([stations, hakaipruth], how="diagonal_relaxed")
+    return pl.concat([stations, hakaipruthbay], how="diagonal_relaxed")
 
 
 @flow(log_prints=True)
@@ -46,7 +46,7 @@ def pull_station_data():
 
     stations = pl.DataFrame(raw_stations, infer_schema_length=200)
     stations = remove_unmodelled_stations(stations)
-    stations = add_hakaipruth_station(stations)
+    stations = add_hakaipruthbay_station(stations)
     outputfile = save_station_data(stations)
     print(f"Saved {len(stations)} stations to {outputfile}")
 
