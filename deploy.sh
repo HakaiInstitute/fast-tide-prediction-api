@@ -6,13 +6,17 @@ APP_NAME="fast-tide-prediction-api"
 AWS_REGION="${AWS_REGION:-us-east-1}"
 AWS_ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
 ECR_REPO="${AWS_ACCOUNT_ID}.dkr.ecr.${AWS_REGION}.amazonaws.com/${APP_NAME}"
-IMAGE_TAG="${IMAGE_TAG:-latest}"
+# Use git commit hash + timestamp for unique tags to force redeployment
+GIT_COMMIT=$(git rev-parse --short HEAD 2>/dev/null || echo "unknown")
+TIMESTAMP=$(date +%s)
+IMAGE_TAG="${IMAGE_TAG:-${GIT_COMMIT}-${TIMESTAMP}}"
 PROJECT_TAG="fast-tide-prediction"
 
 echo "=== Deploying ${APP_NAME} to AWS App Runner ==="
 echo "Region: ${AWS_REGION}"
 echo "Account: ${AWS_ACCOUNT_ID}"
 echo "ECR Repo: ${ECR_REPO}"
+echo "Image Tag: ${IMAGE_TAG}"
 
 # 1. Create ECR repository if it doesn't exist
 echo ""
