@@ -1,5 +1,4 @@
-# First, build the application in the `/app` directory.
-# See `Dockerfile` for details.
+# syntax=docker/dockerfile:1.4
 FROM ghcr.io/astral-sh/uv:python3.13-bookworm-slim AS builder
 ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy
 
