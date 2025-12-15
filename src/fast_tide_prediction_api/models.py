@@ -29,6 +29,11 @@ class _NumpyModel(BaseModel):
     model_config = ConfigDict(arbitrary_types_allowed=True, populate_by_name=True)
 
 
+class TimeSeriesCode(str, Enum):
+    WLP = "wlp"
+    WLP_HILO = "wlp-hilo"
+
+
 class Resolution(str, Enum):
     ONE_MINUTE = "ONE_MINUTE"
     THREE_MINUTES = "THREE_MINUTES"
@@ -82,6 +87,11 @@ class Station(_CamelModel):
 class TideDataPoint(_CamelModel):
     event_date: datetime
     value: float
+
+    def round(self, ndigits: int = 3) -> Self:
+        """Round value to ndigits."""
+        self.value = np.round(self.value, ndigits)
+        return self
 
 
 class TidePredictionRequest(_CamelModel):

@@ -1,6 +1,7 @@
 from datetime import datetime, timedelta
 from typing import Annotated
 
+import numpy as np
 import plotly.express as px
 import polars as pl
 from fastapi import APIRouter, Body, Depends, HTTPException, Path, Query
@@ -13,6 +14,7 @@ from .models import (
     TideCoefficients,
     TideDataPoint,
     TidePredictionRequest,
+    TimeSeriesCode,
 )
 from .utils import load_stations_df, predict_tides
 
@@ -83,6 +85,9 @@ def get_station_data(
             example="2025-12-16T15:45:00Z",
         ),
     ],
+    time_series_code: Annotated[
+        TimeSeriesCode, Query(description="Code of the time series.")
+    ] = "wlp",
     resolution: Annotated[
         Resolution, Query(description="Resolution of time series data.")
     ] = Resolution.FIFTEEN_MINUTES,
@@ -103,8 +108,30 @@ def get_station_data(
     time_array = [
         start_time + timedelta(minutes=i * minutes) for i in range(num_points)
     ]
+    tides = predict_tides(coef.model_dump(), time_array)
 
-    return predict_tides(coef.model_dump(), time_array)
+    if time_series_code == TimeSeriesCode.WLP:
+        return [t.round(3) for t in tides]
+
+    elif time_series_code == TimeSeriesCode.WLP_HILO:
+        # Filter to only high and low tides (local maxima and minima)
+        if len(tides) < 3:
+            return []
+
+        values = np.array([t.value for t in tides])
+
+        # Compare each interior point with neighbors using vectorized operations
+        is_local_max = (values[1:-1] > values[:-2]) & (values[1:-1] > values[2:])
+        is_local_min = (values[1:-1] < values[:-2]) & (values[1:-1] < values[2:])
+        is_extremum = is_local_max | is_local_min
+
+        # Get indices of extrema (offset by 1 for interior points)
+        extremum_indices = np.where(is_extremum)[0] + 1
+
+        return [tides[i].round(3) for i in extremum_indices]
+
+    else:
+        raise HTTPException(status_code=400, detail="Invalid time series code")
 
 
 @router.post(
