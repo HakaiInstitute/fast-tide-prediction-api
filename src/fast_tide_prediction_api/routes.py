@@ -3,7 +3,7 @@ from typing import Annotated
 
 import plotly.express as px
 import polars as pl
-from fastapi import APIRouter, Depends, HTTPException, Path, Query
+from fastapi import APIRouter, Body, Depends, HTTPException, Path, Query
 from fastapi.responses import HTMLResponse
 
 from .models import (
@@ -71,16 +71,16 @@ def get_station_data(
         datetime,
         Query(
             alias="from",
-            description="Start date in ISO 8601 format UTC.",
-            example="2019-11-13T19:18:00Z",
+            description="Start date in ISO 8601 format.",
+            example="2025-12-15T15:45:00Z",
         ),
     ],
     end_time: Annotated[
         datetime,
         Query(
             alias="to",
-            description="End date in ISO 8601 format UTC.",
-            example="2019-11-13T19:18:00Z",
+            description="End date in ISO 8601 format.",
+            example="2025-12-16T15:45:00Z",
         ),
     ],
     resolution: Annotated[
@@ -115,7 +115,10 @@ def get_station_data(
 )
 def post_station_data(
     station_id: Annotated[str, Path(description="The id of the station")],
-    request: TidePredictionRequest,
+    request: Annotated[
+        TidePredictionRequest,
+        Body(description="Times to predict in ISO 8601 format."),
+    ],
 ) -> list[TideDataPoint]:
     """Retrieves time series data at arbitrary datetime points."""
     coef = TideCoefficients.from_station_id(station_id)
@@ -140,16 +143,16 @@ def plot_station_data(
         datetime,
         Query(
             alias="from",
-            description="Start date in ISO 8601 format UTC.",
-            example="2019-11-13T19:18:00Z",
+            description="Start date in ISO 8601 format.",
+            example="2025-12-15T15:45:00Z",
         ),
     ],
     end_time: Annotated[
         datetime,
         Query(
             alias="to",
-            description="End date in ISO 8601 format UTC.",
-            example="2019-11-13T19:18:00Z",
+            description="End date in ISO 8601 format.",
+            example="2025-12-16T15:45:00Z",
         ),
     ],
     resolution: Annotated[

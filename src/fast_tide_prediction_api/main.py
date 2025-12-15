@@ -5,7 +5,7 @@ from .utils import verify_credentials
 
 app = FastAPI(
     title="Fast Tide Prediction API",
-    description="High performance modelled tide prediction",
+    description="High performance tide prediction",
     contact={
         "name": "Hakai Institute",
         "email": "taylor.denouden@hakai.org",
