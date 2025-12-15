@@ -155,7 +155,8 @@ def post_station_data(
             status_code=400, detail="At least one datetime must be provided"
         )
 
-    return predict_tides(coef.model_dump(), request.event_dates)
+    tides = predict_tides(coef.model_dump(), request.event_dates)
+    return [t.round(3) for t in tides]
 
 
 @router.get(
@@ -192,7 +193,9 @@ def plot_station_data(
     """Retrieves time series data using filters for time span, resolution, and code."""
     station = Station.from_station_id(station_id)
 
-    data = get_station_data(station_id, start_time, end_time, resolution)
+    data = get_station_data(
+        station_id, start_time, end_time, TimeSeriesCode.WLP, resolution
+    )
     df = pl.DataFrame(data)
 
     fig = px.line(
