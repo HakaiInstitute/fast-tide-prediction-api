@@ -1,4 +1,5 @@
 import asyncio
+import csv
 import json
 from datetime import date, datetime, timedelta
 from itertools import pairwise
@@ -267,19 +268,37 @@ def build_station_models():
     # Remove stations from list that are already processed
     stations = [s for s in stations if s["id"] not in existing_model_ids]
     print(len(stations))
+
+    failed_csv_path = TIDE_COMPONENTS_DIR.parents[1] / "failed_to_build.csv"
+
     futures = process_station.map(stations)
     results = []
     for future, station in zip(futures, stations):
         try:
             results.append(future.result())
         except Exception as e:
-            results.append(
-                {
-                    "station": station["officialName"],
-                    "status": "failed",
-                    "error": str(e),
-                }
-            )
+            error_info = {
+                "station": station["officialName"],
+                "status": "failed",
+                "error": str(e),
+            }
+            results.append(error_info)
+
+            # Append failure to CSV file
+            file_exists = failed_csv_path.exists()
+            with open(failed_csv_path, "a", newline="", encoding="utf-8") as f:
+                writer = csv.DictWriter(
+                    f, fieldnames=["station_id", "station_name", "error"]
+                )
+                if not file_exists:
+                    writer.writeheader()
+                writer.writerow(
+                    {
+                        "station_id": station["id"],
+                        "station_name": station["officialName"],
+                        "error": str(e),
+                    }
+                )
 
     return results
 
