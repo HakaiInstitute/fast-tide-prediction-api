@@ -20,7 +20,7 @@ CONCURRENCY_LIMITS = {
     "chs-api": 1,
     "station": 3,
     "disk": 4,
-    "heavy": 4,
+    "heavy": 1,
 }
 
 
@@ -64,7 +64,7 @@ def _get_tide_data_batch(
             "time-series-code": time_series_code,
             "from": from_,
             "to": to_,
-            "resolution": "FIFTEEN_MINUTES",
+            "resolution": "SIXTY_MINUTES",
         },
         timeout=10,
     )
@@ -106,11 +106,9 @@ def solve_coefs(df, selected_station):
         df["time"].to_numpy(),
         df["elevation"].to_numpy(),
         lat=selected_station["latitude"],
-        nodal=True,
-        trend=True,
-        method="ols",
         conf_int="MC",
-        Rayleigh_min=0.95,
+        method="robust",
+        Rayleigh_min=1,
     )
 
     constituents_df = pl.DataFrame(
@@ -189,8 +187,6 @@ def get_time_series(station) -> tuple[str | None, str | None]:
 
     if "wlp" in time_series_available.keys():
         return "wlp", time_series_available["wlp"]
-    elif "wlp-hilo" in time_series_available.keys():
-        return "wlp-hilo", time_series_available["wlp-hilo"]
     elif "wlo" in time_series_available.keys():
         return "wlo", time_series_available["wlo"]
     else:
@@ -211,12 +207,12 @@ def get_station_data_holdings(station):
 @task
 def get_start_end_dates(station, timeseries_id) -> tuple[datetime, datetime]:
     holdings = get_station_data_holdings(station)
-    dates = holdings[timeseries_id][0]
+    dates = holdings[timeseries_id][-1]
     date_start = datetime.fromisoformat(dates["dateStart"])
     date_end = datetime.fromisoformat(dates["dateEnd"])
 
     # Need a year of data if possible or max amount available
-    date_end = min(date_end, date_start + timedelta(days=365))
+    date_start = max(date_start, date_end - timedelta(days=365 * 4))
     return date_start, date_end
 
 
