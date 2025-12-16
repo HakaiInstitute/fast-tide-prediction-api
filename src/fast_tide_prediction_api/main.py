@@ -9,7 +9,7 @@ app = FastAPI(
 A high-performance tide prediction API that reproduces a subset of functionality from the
 Canadian Hydrographic Service (CHS) **API for the Integrated Water Level System**.
 
-**Original CHS API**: [https://api.iwls-sine.azure.cloud-nuage.dfo-mpo.gc.ca/](https://api.iwls-sine.azure.cloud-nuage.dfo-mpo.gc.ca)
+**Original CHS API**: [https://api.iwls-sine.azure.cloud-nuage.dfo-mpo.gc.ca/](https://api.iwls-sine.azure.cloud-nuage.dfo-mpo.gc.ca/swagger-ui/index.html)
 
 ## Disclaimer
 

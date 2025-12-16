@@ -15,7 +15,7 @@ serious consequences including vessel groundings, navigation hazards, or loss of
 
 **We strongly encourage users requiring the highest level of accuracy to use the official Canadian Hydrographic Service
 API**
-at [https://api.iwls-sine.azure.cloud-nuage.dfo-mpo.gc.ca/](https://api.iwls-sine.azure.cloud-nuage.dfo-mpo.gc.ca/).
+at [https://api.iwls-sine.azure.cloud-nuage.dfo-mpo.gc.ca/](https://api.iwls-sine.azure.cloud-nuage.dfo-mpo.gc.ca/swagger-ui/index.html).
 
 This service is provided for research, development, and non-critical applications. It should not be used as the sole
 source of information for safety-critical decisions.
