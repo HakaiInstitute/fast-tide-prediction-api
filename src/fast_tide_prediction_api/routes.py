@@ -89,8 +89,11 @@ def get_station_data(
         TimeSeriesCode, Query(description="Code of the time series.")
     ] = "wlp",
     resolution: Annotated[
-        Resolution, Query(description="Resolution of time series data.")
-    ] = Resolution.FIFTEEN_MINUTES,
+        Resolution | None,
+        Query(
+            description="Resolution of time series data. Defaults to 1min data for 'wlp_hilo', otherwise 15min."
+        ),
+    ] = None,
 ) -> list[TideDataPoint]:
     """Retrieves time series data using filters for time span, resolution, and code."""
     coef = TideCoefficients.from_station_id(station_id)
@@ -99,6 +102,13 @@ def get_station_data(
         raise HTTPException(
             status_code=400, detail="Start time must be before end time"
         )
+
+    # Handle unspecified resolution
+    if resolution is None:
+        if time_series_code == TimeSeriesCode.WLP_HILO:
+            resolution = Resolution.ONE_MINUTE
+        else:
+            resolution = Resolution.FIFTEEN_MINUTES
 
     # Generate time array based on resolution
     minutes = RESOLUTION_MINUTES[resolution]
