@@ -1,3 +1,4 @@
+import asyncio
 from datetime import datetime, timedelta
 from typing import Annotated
 
@@ -27,7 +28,7 @@ router = APIRouter(prefix="/api/v1")
     tags=["stations"],
     summary="Retrieves all stations",
 )
-def get_stations(
+async def get_stations(
     name: Annotated[
         str | None,
         Query(
@@ -54,11 +55,11 @@ def get_stations(
     tags=["stations"],
     summary="Obtains a particular station by its identifier",
 )
-def get_station(
+async def get_station(
     station_id: Annotated[str, Path(description="The id of the station")],
 ) -> Station:
     """Obtains a particular station by its identifier."""
-    return Station.from_station_id(station_id)
+    return await Station.from_station_id(station_id)
 
 
 @router.get(
@@ -67,7 +68,7 @@ def get_station(
     tags=["data"],
     summary="Retrieves time series data",
 )
-def get_station_data(
+async def get_station_data(
     station_id: Annotated[str, Path(description="The id of the station")],
     start_time: Annotated[
         datetime,
@@ -96,7 +97,7 @@ def get_station_data(
     ] = None,
 ) -> list[TideDataPoint]:
     """Retrieves time series data using filters for time span, resolution, and code."""
-    coef = TideCoefficients.from_station_id(station_id)
+    coef = await TideCoefficients.from_station_id(station_id)
 
     if start_time >= end_time:
         raise HTTPException(
@@ -118,7 +119,7 @@ def get_station_data(
     time_array = [
         start_time + timedelta(minutes=i * minutes) for i in range(num_points)
     ]
-    tides = predict_tides(coef.model_dump(), time_array)
+    tides = await predict_tides(coef.model_dump(), time_array)
 
     if time_series_code == TimeSeriesCode.WLP:
         return [t.round(3) for t in tides]
@@ -128,17 +129,18 @@ def get_station_data(
         if len(tides) < 3:
             return []
 
-        values = np.array([t.value for t in tides])
+        def _filter_extrema(tides_list):
+            """Helper to filter extrema in separate thread."""
+            values = np.array([t.value for t in tides_list])
+            # Compare each interior point with neighbors using vectorized operations
+            is_local_max = (values[1:-1] > values[:-2]) & (values[1:-1] > values[2:])
+            is_local_min = (values[1:-1] < values[:-2]) & (values[1:-1] < values[2:])
+            is_extremum = is_local_max | is_local_min
+            # Get indices of extrema (offset by 1 for interior points)
+            extremum_indices = np.where(is_extremum)[0] + 1
+            return [tides_list[i].round(3) for i in extremum_indices]
 
-        # Compare each interior point with neighbors using vectorized operations
-        is_local_max = (values[1:-1] > values[:-2]) & (values[1:-1] > values[2:])
-        is_local_min = (values[1:-1] < values[:-2]) & (values[1:-1] < values[2:])
-        is_extremum = is_local_max | is_local_min
-
-        # Get indices of extrema (offset by 1 for interior points)
-        extremum_indices = np.where(is_extremum)[0] + 1
-
-        return [tides[i].round(3) for i in extremum_indices]
+        return await asyncio.to_thread(_filter_extrema, tides)
 
     else:
         raise HTTPException(status_code=400, detail="Invalid time series code")
@@ -150,7 +152,7 @@ def get_station_data(
     tags=["data"],
     summary="Retrieves time series data at arbitrary datetime points",
 )
-def post_station_data(
+async def post_station_data(
     station_id: Annotated[str, Path(description="The id of the station")],
     request: Annotated[
         TidePredictionRequest,
@@ -158,14 +160,14 @@ def post_station_data(
     ],
 ) -> list[TideDataPoint]:
     """Retrieves time series data at arbitrary datetime points."""
-    coef = TideCoefficients.from_station_id(station_id)
+    coef = await TideCoefficients.from_station_id(station_id)
 
     if not request.event_dates:
         raise HTTPException(
             status_code=400, detail="At least one datetime must be provided"
         )
 
-    tides = predict_tides(coef.model_dump(), request.event_dates)
+    tides = await predict_tides(coef.model_dump(), request.event_dates)
     return [t.round(3) for t in tides]
 
 
@@ -175,7 +177,7 @@ def post_station_data(
     tags=["data"],
     summary="Retrieves time series data and plots it",
 )
-def plot_station_data(
+async def plot_station_data(
     station_id: Annotated[str, Path(description="The id of the station")],
     start_time: Annotated[
         datetime,
@@ -201,9 +203,9 @@ def plot_station_data(
     ] = False,
 ):
     """Retrieves time series data using filters for time span, resolution, and code."""
-    station = Station.from_station_id(station_id)
+    station = await Station.from_station_id(station_id)
 
-    data = get_station_data(
+    data = await get_station_data(
         station_id, start_time, end_time, TimeSeriesCode.WLP, resolution
     )
     df = pl.DataFrame(data)

@@ -1,3 +1,4 @@
+import asyncio
 import json
 import os
 from datetime import datetime
@@ -69,8 +70,8 @@ class Station(_CamelModel):
         return None if v == "" else v
 
     @classmethod
-    def from_station_id(cls, station_id: str) -> Self:
-        settings = get_settings()
+    def _from_station_id_sync(cls, station_id: str, settings) -> Self:
+        """Synchronous helper for loading station data."""
         stations_raw = (
             pl.scan_parquet(
                 settings.station_data_path, storage_options=settings.storage_options
@@ -82,6 +83,12 @@ class Station(_CamelModel):
             raise StationNotFoundError(station_id)
         station = stations_raw.to_dicts()[0]
         return cls(**station)
+
+    @classmethod
+    async def from_station_id(cls, station_id: str) -> Self:
+        """Load station data asynchronously."""
+        settings = get_settings()
+        return await asyncio.to_thread(cls._from_station_id_sync, station_id, settings)
 
 
 class TideDataPoint(_CamelModel):
@@ -190,13 +197,17 @@ class TideCoefficients(_NumpyModel):
     aux: _CoeffAux
 
     @classmethod
-    def from_station_id(cls, station_id: str) -> Self:
-        """Load tide coefficients for a station from Parquet file (with caching)."""
+    async def from_station_id(cls, station_id: str) -> Self:
+        """Load tide coefficients for a station from Parquet file (with caching, async)."""
         settings = get_settings()
 
         # Create hashable storage key from settings
         storage_key = "s3" if settings.is_s3_data else "local"
 
-        return _load_tide_coefficients_cached(
-            station_id, settings.station_constituents_dir, storage_key
+        # Wrap cached synchronous loader in thread to avoid blocking
+        return await asyncio.to_thread(
+            _load_tide_coefficients_cached,
+            station_id,
+            settings.station_constituents_dir,
+            storage_key,
         )

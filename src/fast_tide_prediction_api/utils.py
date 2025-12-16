@@ -1,3 +1,4 @@
+import asyncio
 import secrets
 from datetime import datetime
 
@@ -13,7 +14,7 @@ from .settings import Settings, get_settings
 security = HTTPBasic()
 
 
-def verify_credentials(
+async def verify_credentials(
     credentials: HTTPBasicCredentials = Depends(security),
     settings: Settings = Depends(get_settings),
 ) -> str:
@@ -34,16 +35,28 @@ def verify_credentials(
     return credentials.username
 
 
-def load_stations_df(settings: Settings = Depends(get_settings)) -> pl.LazyFrame:
+async def load_stations_df(settings: Settings = Depends(get_settings)) -> pl.LazyFrame:
     """Load stations dataframe with settings dependency."""
-    return pl.scan_parquet(
-        settings.station_data_path, storage_options=settings.storage_options
+    # Wrap I/O operation in thread to avoid blocking
+    return await asyncio.to_thread(
+        pl.scan_parquet,
+        settings.station_data_path,
+        storage_options=settings.storage_options,
     )
 
 
-def predict_tides(coef_data: dict, time_array: list[datetime]) -> list[TideDataPoint]:
-    """Generate tide predictions for given times using utide."""
+def _predict_tides_sync(
+    coef_data: dict, time_array: list[datetime]
+) -> list[TideDataPoint]:
+    """Synchronous helper for tide predictions using utide."""
     times = [t.timestamp() * 1000 for t in time_array]
     tide = utide.reconstruct(times, coef_data, verbose=False)
-
     return [TideDataPoint(event_date=t, value=h) for t, h in zip(time_array, tide.h)]
+
+
+async def predict_tides(
+    coef_data: dict, time_array: list[datetime]
+) -> list[TideDataPoint]:
+    """Generate tide predictions for given times using utide (async wrapper)."""
+    # Wrap CPU-bound utide operation in thread to avoid blocking event loop
+    return await asyncio.to_thread(_predict_tides_sync, coef_data, time_array)
