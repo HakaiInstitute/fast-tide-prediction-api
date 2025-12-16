@@ -3,6 +3,18 @@
 A FastAPI-based tide prediction service that extracts tidal harmonic coefficients from Canadian Hydrographic Service (
 CHS) tide station data and deploys predictions to AWS Lambda.
 
+## ⚠️ Important Disclaimers
+
+**This API reproduces a subset of functionality from the Canadian Hydrographic Service (CHS) [API for the Integrated Water Level System](https://api.iwls-sine.azure.cloud-nuage.dfo-mpo.gc.ca/).**
+
+**ACCURACY DISCLAIMER**: While we strive to reproduce the CHS tidal models to the greatest extent of accuracy possible, **we provide no guarantees regarding the accuracy or reliability of the predictions provided by this API**. Use at your own risk.
+
+Tidal predictions are critical for marine navigation, safety, and planning. Errors in tide predictions could lead to serious consequences including vessel groundings, navigation hazards, or loss of life.
+
+**We strongly encourage users requiring the highest level of accuracy to use the official Canadian Hydrographic Service API.**
+
+This service is provided for research, development, and non-critical applications. It should not be used as the sole source of information for safety-critical decisions.
+
 ## Overview
 
 This project consists of two main components:
