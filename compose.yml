@@ -1,7 +1,9 @@
 services:
-  api:
-    image: fast-tide-prediction
-    build: ./
+  fast-tide-prediction-api:
+    build:
+      context: .
+      tags:
+        - "ghcr.io/hakaiinstitute/fast-tide-prediction-api:latest"
     ports:
       - "8800:8000"
     environment:

@@ -24,6 +24,9 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 # Then, use a final image without uv
 FROM python:3.13-slim-bookworm
 
+LABEL org.opencontainers.image.source="https://github.com/HakaiInstitute/fast-tide-prediction-api"
+LABEL org.opencontainers.image.licenses="MIT"
+
 # Setup a non-root user
 RUN groupadd --system --gid 999 nonroot \
  && useradd --system --gid 999 --uid 999 --create-home nonroot
