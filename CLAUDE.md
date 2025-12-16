@@ -4,10 +4,10 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-This project extracts tidal harmonic coefficients from Canadian Hydrographic Service (CHS) tide station data and deploys a FastAPI-based prediction service to AWS Lambda. The project has two main components:
+This project extracts tidal harmonic coefficients from Canadian Hydrographic Service (CHS) tide station data and serves predictions via a FastAPI application. The project has two main components:
 
-1. **Data extraction scripts**: Prefect workflows that fetch tide data and compute harmonic constituents
-2. **API service**: FastAPI application for serving tide predictions (deployed via AWS Lambda)
+1. **Data processing scripts**: Prefect workflows that fetch tide data and compute harmonic constituents
+2. **API service**: FastAPI application serving tide predictions with HTTP Basic Auth
 
 ## Commands
 
@@ -15,79 +15,138 @@ This project extracts tidal harmonic coefficients from Canadian Hydrographic Ser
 # Install dependencies (using uv package manager)
 uv sync
 
-# Build station models (run harmonic analysis on all stations)
-uv run --group scripts python scripts/build_station_models.py
+# Start Prefect server (required for data processing workflows)
+uv run prefect server start
+# In another terminal, set API URL
+export PREFECT_API_URL=http://127.0.0.1:4200/api
+
+# Build CHS station models (run harmonic analysis on all Pacific region stations)
+uv run python src/scripts/build_station_models.py
+
+# Build Hakai Pruth Bay model (custom station using local CSV data)
+uv run python src/scripts/build_hakaipruthbay_model.py --csv-path ./PruthTides2018_2025_15min.csv
 
 # Pull and save station metadata
-uv run --group scripts python scripts/pull_station_data.py
+uv run python src/scripts/pull_station_data.py
+
+# Run API development server with auto-reload
+fastapi dev ./src/fast_tide_predictions_api/main.py
 
 # Run linting
 uv run ruff check
 
 # Format code
 uv run ruff format
+
+# Build Docker image
+docker build -t fast-tide-prediction-api .
+
+# Run via Docker Compose
+docker compose up
 ```
 
 ## Architecture
 
-### Data Processing (scripts/)
+### Data Processing (src/scripts/)
 
-Two Prefect workflows orchestrate data collection and processing:
+Three Prefect workflows orchestrate data collection and processing:
 
-**`build_station_models.py`** - Main workflow that:
+**`build_station_models.py`** - Main workflow for CHS stations:
 1. Fetches all tide stations from CHS API (Pacific region by default)
 2. Processes each station in parallel using `process_station.map()`
 3. For each station:
-   - Determines available time series (wlp, wlp-hilo, or wlo)
-   - Fetches up to 1 year of tide data at 15-minute intervals
-   - Runs harmonic analysis using `utide.solve()` to extract tidal constituents
-   - Saves coefficients as compressed `.parquet` files in `public/station_constituents/` (5.6 KB each, 98.9% smaller than legacy NPZ format)
+   - Determines available time series (wlp or wlo)
+   - Fetches up to 4 years of tide data at 60-minute intervals
+   - Runs harmonic analysis using `utide.solve()` with `method="robust"` and `Rayleigh_min=1`
+   - Saves coefficients as compressed Parquet files in `data/station_constituents/`
+   - Records failures to `failed_to_build.csv` for debugging
+4. Skips stations that already have models (enables incremental rebuilds)
+
+**`build_hakaipruthbay_model.py`** - Custom workflow for Hakai Pruth Bay station:
+- Loads local CSV data and converts from PST to UTC
+- Uses custom parameters: `lat=51.654504`, `method="robust"`, `Rayleigh_min=1`
+- Saves as `coefs_hakaipruthbay.parquet`
 
 **`pull_station_data.py`** - Generates station metadata:
 - Fetches station list from CHS API
-- Filters to only stations with computed models
-- Saves as Parquet file to `public/station_data.parquet`
+- Filters to only stations with computed models (checking `data/station_constituents/`)
+- Saves as Parquet file to `data/station_data.parquet`
 
-**Concurrency management**: Uses Prefect concurrency limits to throttle API requests and manage compute resources:
-- `chs-api`: 1 (serial API calls with 2s rate limiting)
+**Concurrency management**: Uses Prefect concurrency limits to throttle API requests and manage compute:
+- `chs-api`: 1 (serial API calls with 2s rate limiting to respect CHS API)
 - `station`: 3 (3 stations processed in parallel)
 - `disk`: 4 (4 concurrent file I/O operations)
-- `heavy`: 4 (4 concurrent harmonic analyses)
+- `heavy`: 1 (1 concurrent harmonic analysis - CPU intensive)
 
-**Configuration**: Shared paths defined in `scripts/config.py`
+**Configuration**: Shared paths in `src/scripts/config.py`:
+- `DATA_DIR`: Project root `data/`
+- `STATION_DATA_FILE`: `data/station_data.parquet`
+- `TIDE_COMPONENTS_DIR`: `data/station_constituents/`
 
-### API Service (src/tide_predictions_api/)
+### API Service (src/fast_tide_predictions_api/)
 
-FastAPI application wrapped with Mangum for AWS Lambda deployment:
-- `main.py`: FastAPI app with placeholder endpoints (needs tide prediction logic)
-- `models.py`: Pydantic model for Station data
-- Deployed using Serverless Framework (`serverless.yml`) with Docker image to AWS Lambda
+FastAPI application with the following structure:
+
+**`main.py`**: FastAPI app definition
+- HTTP Basic Auth required for all endpoints (configurable via environment variables)
+- API documentation at `/docs` and `/redoc`
+
+**`routes.py`**: API endpoints
+- `GET /api/v1/stations`: List all stations (filterable by name)
+- `GET /api/v1/stations/{station_id}`: Get specific station details
+- `GET /api/v1/stations/{station_id}/data`: Get tide predictions for time range
+  - Supports `wlp` (water level predictions) and `wlp-hilo` (high/low tides only)
+  - Configurable resolution: ONE_MINUTE, FIFTEEN_MINUTES, THIRTY_MINUTES, SIXTY_MINUTES
+  - Defaults to 1min for wlp-hilo, 15min for wlp
+- `POST /api/v1/stations/{station_id}/data`: Get predictions at arbitrary times
+- `GET /api/v1/stations/{station_id}/data/plot`: Interactive Plotly visualization
+
+**`models.py`**: Pydantic models for request/response validation
+- `Station`: Station metadata
+- `TideCoefficients`: Harmonic constituent data loaded from Parquet with metadata
+- `TideDataPoint`: Single tide prediction (event_date + value)
+- `TidePredictionRequest`: POST request body for arbitrary times
+- Enums for `TimeSeriesCode` and `Resolution`
+
+**`utils.py`**: Core prediction logic
+- `predict_tides()`: Async wrapper around `utide.reconstruct()` that runs in thread pool to avoid blocking event loop
+- `load_stations_df()`: Loads station metadata as Polars LazyFrame with S3 support
+- `verify_credentials()`: HTTP Basic Auth using secrets.compare_digest for timing-attack resistance
+
+**`settings.py`**: Configuration via environment variables
+- `FAST_TIDE_PREDICTION_STATION_DATA_PATH`: Path to station data (supports S3 URLs with anonymous access)
+- `FAST_TIDE_PREDICTION_STATION_CONSTITUENTS_DIR`: Path to constituent directory
+- `FAST_TIDE_PREDICTION_AUTH_USERNAME`: Default "admin"
+- `FAST_TIDE_PREDICTION_AUTH_PASSWORD`: Default "admin"
+
+**`exceptions.py`**: Custom exception types
+
+**S3 support**: The API can read data from S3 buckets using anonymous access (via `skip_signature: true` in storage_options). This enables deployment scenarios where data is stored in public S3 buckets.
 
 ### CHS API Integration
 
-All data fetched from `api.iwls-sine.azure.cloud-nuage.dfo-mpo.gc.ca`:
-- Station metadata: `/api/v1/stations`
-- Data holdings: `/api/v1/stations/{id}/holdings`
-- Time series data: `/api/v1/stations/{id}/data`
-
-## Deployment
-
-The API is configured for AWS Lambda deployment:
-```bash
-# Deploy to AWS (requires AWS credentials and Serverless Framework)
-serverless deploy
-```
-
-Dockerfile builds a Lambda-compatible image with tide constituent data bundled.
-
-## Dependencies
-
-**Core dependencies**: `fastapi`, `utide`, `polars`, `pydantic`, `mangum`, `ruff`, `pyarrow`
-
-**Script dependencies** (dependency group "scripts"): `httpx`, `numpy`, `plotly`, `prefect`
-
-Requires Python >= 3.14
+All CHS data fetched from `https://api.iwls-sine.azure.cloud-nuage.dfo-mpo.gc.ca/api/v1/`:
+- Station metadata: `/stations?chs-region-code=PAC`
+- Data holdings: `/stations/{id}/holdings`
+- Time series data: `/stations/{id}/data?time-series-code={wlp|wlo}&from={iso8601}&to={iso8601}&resolution=SIXTY_MINUTES`
 
 ## Data Format
 
-Tide coefficients are stored as compressed Parquet files (not NPZ). See `PARQUET_MIGRATION.md` for migration details if working with legacy NPZ files.
+**Parquet file structure** for tide coefficients (`coefs_{station_id}.parquet`):
+- **Columns**: `constituent_name`, `amplitude`, `phase`, `amplitude_ci`, `frequency`, `lind`
+- **Metadata** (stored in Parquet schema metadata):
+  - `station_id`: Station identifier
+  - `mean`: Mean water level
+  - `slope`: Trend slope
+  - `reftime`: Reference time (Unix timestamp in milliseconds)
+  - `latitude`: Station latitude
+  - `opt`: JSON-encoded UTide options needed for reconstruction
+- Compressed with ZSTD for efficient storage (~5.6 KB per station)
+
+## Dependencies
+
+**Core dependencies** (main application): `fastapi`, `utide`, `polars`, `pydantic`, `pydantic-settings`, `s3fs`, `plotly`, `pyarrow`
+
+**Dev dependencies** (includes scripts): `httpx`, `numpy`, `plotly`, `prefect`, `ruff`, `pre-commit`
+
+Requires Python >= 3.13
