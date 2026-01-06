@@ -12,6 +12,8 @@ from .models import (
     RESOLUTION_MINUTES,
     Resolution,
     Station,
+    StationPredictionRequest,
+    StationTideData,
     TideCoefficients,
     TideDataPoint,
     TidePredictionRequest,
@@ -169,6 +171,78 @@ async def post_station_data(
 
     tides = await predict_tides(coef.model_dump(), request.event_dates)
     return [t.round(3) for t in tides]
+
+
+@router.post(
+    "/stations/data/bulk",
+    response_model_by_alias=True,
+    tags=["data"],
+    summary="Retrieves time series data for multiple stations at arbitrary datetime points",
+)
+async def post_bulk_station_data(
+    requests: Annotated[
+        list[StationPredictionRequest],
+        Body(description="List of stations with their event dates in ISO 8601 format."),
+    ],
+    batch_size: Annotated[
+        int,
+        Query(
+            description="Number of event dates to process per batch (default: 1000)",
+            ge=1,
+            le=10000,
+        ),
+    ] = 1000,
+) -> list[StationTideData]:
+    """Retrieves time series data for multiple stations at arbitrary datetime points.
+
+    Processes stations sequentially and batches event dates within each station
+    to manage memory usage efficiently.
+    """
+    if not requests:
+        raise HTTPException(
+            status_code=400, detail="At least one station request must be provided"
+        )
+
+    results = []
+
+    # Process each station sequentially to avoid memory issues
+    for req in requests:
+        if not req.event_dates:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Station {req.station_id} must have at least one event date",
+            )
+
+        try:
+            coef = await TideCoefficients.from_station_id(req.station_id)
+            coef_dict = coef.model_dump()
+
+            all_tides = []
+
+            # Process event dates in batches
+            for i in range(0, len(req.event_dates), batch_size):
+                batch_dates = req.event_dates[i : i + batch_size]
+                batch_tides = await predict_tides(coef_dict, batch_dates)
+                all_tides.extend(batch_tides)
+
+            results.append(
+                StationTideData(
+                    station_id=req.station_id,
+                    data=[t.round(3) for t in all_tides],
+                )
+            )
+
+            # Clear references to help with memory management
+            del coef, coef_dict, all_tides
+
+        except Exception as e:
+            # If a station fails, raise error to let user know which station failed
+            raise HTTPException(
+                status_code=404,
+                detail=f"Failed to get predictions for station {req.station_id}: {str(e)}",
+            ) from e
+
+    return results
 
 
 @router.get(

@@ -109,6 +109,22 @@ class TidePredictionRequest(_CamelModel):
     ]
 
 
+class StationPredictionRequest(_CamelModel):
+    """Single station prediction request with its event dates."""
+
+    station_id: str
+    event_dates: Annotated[
+        list[datetime], Field(description="List of ISO8601 datetime strings")
+    ]
+
+
+class StationTideData(_CamelModel):
+    """Tide prediction data for a single station."""
+
+    station_id: str
+    data: list[TideDataPoint]
+
+
 class _CoeffOpt(BaseModel):
     """Options used during utide harmonic analysis."""
 
