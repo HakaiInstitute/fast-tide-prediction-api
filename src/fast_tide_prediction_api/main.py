@@ -6,7 +6,11 @@ from fastapi.responses import JSONResponse
 
 from .exceptions import CoefficientsNotFoundError, StationNotFoundError
 from .routes import router
+from .sentry import init_sentry
 from .settings import get_settings
+
+# Must run before the app is created so Sentry can instrument Starlette/FastAPI.
+init_sentry()
 
 app = FastAPI(
     title="Fast Tide Prediction API",

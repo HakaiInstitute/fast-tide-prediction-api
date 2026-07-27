@@ -93,6 +93,7 @@ FastAPI application with the following structure:
 **`main.py`**: FastAPI app definition
 - HTTP Basic Auth required for all endpoints (configurable via environment variables)
 - API documentation at `/docs` and `/redoc`
+- Calls `init_sentry()` before app creation so Sentry can instrument Starlette/FastAPI
 
 **`routes.py`**: API endpoints
 - `GET /api/v1/stations`: List all stations (filterable by name)
@@ -123,6 +124,14 @@ FastAPI application with the following structure:
 - `FAST_TIDE_PREDICTION_AUTH_USERNAME`: Default "admin"
 - `FAST_TIDE_PREDICTION_AUTH_PASSWORD`: Default "admin"
 
+Sentry uses standard `SENTRY_*` env vars instead — see `sentry.py`.
+
+**`sentry.py`**: Sentry error monitoring and structured logging
+- `SentrySettings`: configured via standard `SENTRY_*` env vars (separate from the `FAST_TIDE_PREDICTION_` prefix so
+  Sentry tooling conventions still apply)
+- `init_sentry()`: no-op returning `False` when `SENTRY_DSN` is unset, so local dev and tests need no setup
+- `send_default_pii=False` deliberately: requests carry HTTP Basic Auth credentials
+
 **`exceptions.py`**: Custom exception types
 
 **S3 support**: The API can read data from S3 buckets using anonymous access (via `skip_signature: true` in storage_options). This enables deployment scenarios where data is stored in public S3 buckets.
@@ -149,7 +158,7 @@ All CHS data fetched from `https://api.iwls-sine.azure.cloud-nuage.dfo-mpo.gc.ca
 
 ## Dependencies
 
-**Core dependencies** (main application): `fastapi`, `utide`, `polars`, `pydantic`, `pydantic-settings`, `s3fs`, `plotly`, `numpy`
+**Core dependencies** (main application): `fastapi`, `utide`, `polars`, `pydantic`, `pydantic-settings`, `s3fs`, `plotly`, `numpy`, `sentry-sdk`
 
 **Dev dependencies** (includes scripts): `httpx`, `prefect`, `pyarrow`, `pytest`, `ruff`, `pre-commit`
 

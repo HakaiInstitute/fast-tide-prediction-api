@@ -168,6 +168,23 @@ These can be configured via environment variables:
 - `FAST_TIDE_PREDICTION_AUTH_USERNAME`
 - `FAST_TIDE_PREDICTION_AUTH_PASSWORD`
 
+### Error Monitoring (Sentry)
+
+Unhandled exceptions and `ERROR`-level log records are reported to [Sentry](https://sentry.io) when a DSN is
+configured. Sentry is completely disabled if `SENTRY_DSN` is unset, so no setup is needed for local development.
+
+| Variable                               | Default         | Description                                                              |
+|----------------------------------------|-----------------|--------------------------------------------------------------------------|
+| `SENTRY_DSN`                           | *(unset)*       | Project DSN. Leave unset to disable Sentry entirely.                     |
+| `SENTRY_ENVIRONMENT`                   | `development`   | Environment tag, e.g. `production`.                                      |
+| `SENTRY_RELEASE`                       | *(unset)*       | Release identifier, e.g. the git SHA of the deployed image.              |
+| `SENTRY_TRACES_SAMPLE_RATE`            | `0.0`           | Fraction of requests traced for performance monitoring. `0.0` = errors only. |
+| `SENTRY_PROFILE_SESSION_SAMPLE_RATE`   | `0.0`           | Fraction of traced requests profiled. Requires a non-zero trace rate.    |
+| `SENTRY_ENABLE_LOGS`                   | `true`          | Forward structured logs to Sentry.                                       |
+
+`send_default_pii` is deliberately off: requests carry HTTP Basic Auth credentials, and the API has no user accounts
+worth attaching to events.
+
 ## Deployment
 
 ### Container Build and Registry
@@ -216,6 +233,7 @@ This will build and run the container with the configuration specified in `compo
 │       ├── models.py               # Pydantic models
 │       ├── utils.py                # Core prediction logic
 │       ├── settings.py             # Configuration via environment variables
+│       ├── sentry.py               # Sentry error monitoring setup
 │       └── exceptions.py           # Custom exception types
 ├── data/
 │   ├── station_constituents/       # Harmonic coefficients (Parquet)

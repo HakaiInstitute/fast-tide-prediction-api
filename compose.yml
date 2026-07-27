@@ -13,3 +13,7 @@ services:
       FAST_TIDE_PREDICTION_STATION_CONSTITUENTS_DIR: "s3://fast-tide-prediction-data-aa21bk/station_constituents/"
       AWS_SKIP_SIGNATURE: "true"
       AWS_EC2_METADATA_DISABLED: "true"
+      # Sentry is disabled unless SENTRY_DSN is set in the host environment
+      SENTRY_DSN: "${SENTRY_DSN:-}"
+      SENTRY_ENVIRONMENT: "${SENTRY_ENVIRONMENT:-development}"
+      SENTRY_TRACES_SAMPLE_RATE: "${SENTRY_TRACES_SAMPLE_RATE:-0.0}"
