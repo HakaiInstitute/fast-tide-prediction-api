@@ -7,15 +7,14 @@ This station uses custom data and custom utide parameters:
 - Rayleigh_min: 1 (instead of 0.95)
 """
 
-import json
 from datetime import timedelta
 from pathlib import Path
 
 import polars as pl
-import pyarrow.parquet as pq
 import utide
 from prefect import flow, task
 
+from ..fast_tide_prediction_api.constituents import write_coefficients
 from .config import TIDE_COMPONENTS_DIR
 
 
@@ -69,53 +68,8 @@ def solve_pruth_coefs(df: pl.DataFrame) -> utide.utilities.Bunch:
 @task(tags=["disk"])
 def save_coefficients(coefs: utide.utilities.Bunch, station_id: str = "hakaipruthbay"):
     """Save tide coefficients as Parquet for efficient loading."""
-
-    # Extract essential fields for prediction
-    aux = coefs.aux
-
-    # Build dataframe with one row per constituent
-    df = pl.DataFrame(
-        {
-            "constituent_name": coefs.name,
-            "amplitude": coefs.A,
-            "phase": coefs.g,
-            "amplitude_ci": coefs.A_ci,
-            "frequency": aux.frq,
-            "lind": aux.lind,
-        }
-    )
-
-    # Extract essential opt fields (only those needed for reconstruction)
-    opt_fields = {
-        "twodim": bool(aux.opt.twodim),
-        "gwchlint": bool(aux.opt.gwchlint),
-        "gwchnone": bool(aux.opt.gwchnone),
-        "nodiagn": int(aux.opt.nodiagn),
-        "nodsatlint": int(aux.opt.nodsatlint),
-        "nodsatnone": int(aux.opt.nodsatnone),
-        "notrend": bool(aux.opt.notrend),
-        "prefilt": list(aux.opt.prefilt),
-    }
-
-    # Station-level metadata (stored as Parquet metadata)
-    metadata = {
-        b"station_id": station_id.encode(),
-        b"mean": str(float(coefs.mean)).encode(),
-        b"slope": str(float(coefs.slope)).encode(),
-        b"reftime": str(float(aux.reftime)).encode(),
-        b"latitude": str(float(aux.lat)).encode(),
-        b"opt": json.dumps(opt_fields).encode(),
-    }
-
-    # Convert to Arrow table and add custom metadata
-    arrow_table = df.to_arrow()
-    existing_metadata = arrow_table.schema.metadata or {}
-    combined_metadata = {**existing_metadata, **metadata}
-    arrow_table = arrow_table.replace_schema_metadata(combined_metadata)
-
-    # Save as Parquet with metadata
-    output_path = TIDE_COMPONENTS_DIR / f"coefs_{station_id}.parquet"
-    pq.write_table(arrow_table, output_path, compression="zstd")
+    # The on-disk format is owned by the API package, which is the only reader.
+    output_path = write_coefficients(coefs, station_id, TIDE_COMPONENTS_DIR)
 
     print(f"\n✓ Saved to {output_path}")
     print(f"  Size: {output_path.stat().st_size / 1024:.1f}KB")
