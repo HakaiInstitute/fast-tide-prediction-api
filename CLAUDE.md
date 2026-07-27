@@ -21,22 +21,25 @@ uv run prefect server start
 export PREFECT_API_URL=http://127.0.0.1:4200/api
 
 # Build CHS station models (run harmonic analysis on all Pacific region stations)
-uv run python src/scripts/build_station_models.py
+uv run python -m src.scripts.build_station_models
 
 # Build Hakai Pruth Bay model (custom station using local CSV data)
-uv run python src/scripts/build_hakaipruthbay_model.py --csv-path ./PruthTides2018_2025_15min.csv
+uv run python -m src.scripts.build_hakaipruthbay_model --csv-path ./PruthTides2018_2025_15min.csv
 
 # Pull and save station metadata
-uv run python src/scripts/pull_station_data.py
+uv run python -m src.scripts.pull_station_data
 
 # Run API development server with auto-reload
-fastapi dev ./src/fast_tide_predictions_api/main.py
+fastapi dev ./src/fast_tide_prediction_api/main.py
 
 # Run linting
 uv run ruff check
 
 # Format code
 uv run ruff format
+
+# Run tests (hermetic: no data/ directory or CHS API access required)
+uv run pytest
 
 # Build Docker image
 docker build -t fast-tide-prediction-api .
@@ -83,7 +86,7 @@ Three Prefect workflows orchestrate data collection and processing:
 - `STATION_DATA_FILE`: `data/station_data.parquet`
 - `TIDE_COMPONENTS_DIR`: `data/station_constituents/`
 
-### API Service (src/fast_tide_predictions_api/)
+### API Service (src/fast_tide_prediction_api/)
 
 FastAPI application with the following structure:
 
@@ -96,9 +99,10 @@ FastAPI application with the following structure:
 - `GET /api/v1/stations/{station_id}`: Get specific station details
 - `GET /api/v1/stations/{station_id}/data`: Get tide predictions for time range
   - Supports `wlp` (water level predictions) and `wlp-hilo` (high/low tides only)
-  - Configurable resolution: ONE_MINUTE, FIFTEEN_MINUTES, THIRTY_MINUTES, SIXTY_MINUTES
+  - Configurable resolution: ONE_MINUTE, THREE_MINUTES, FIVE_MINUTES, FIFTEEN_MINUTES, SIXTY_MINUTES
   - Defaults to 1min for wlp-hilo, 15min for wlp
 - `POST /api/v1/stations/{station_id}/data`: Get predictions at arbitrary times
+- `POST /api/v1/stations/data/bulk`: Get predictions for multiple stations at arbitrary times
 - `GET /api/v1/stations/{station_id}/data/plot`: Interactive Plotly visualization
 
 **`models.py`**: Pydantic models for request/response validation
@@ -145,8 +149,8 @@ All CHS data fetched from `https://api.iwls-sine.azure.cloud-nuage.dfo-mpo.gc.ca
 
 ## Dependencies
 
-**Core dependencies** (main application): `fastapi`, `utide`, `polars`, `pydantic`, `pydantic-settings`, `s3fs`, `plotly`, `pyarrow`
+**Core dependencies** (main application): `fastapi`, `utide`, `polars`, `pydantic`, `pydantic-settings`, `s3fs`, `plotly`, `numpy`
 
-**Dev dependencies** (includes scripts): `httpx`, `numpy`, `plotly`, `prefect`, `ruff`, `pre-commit`
+**Dev dependencies** (includes scripts): `httpx`, `prefect`, `pyarrow`, `pytest`, `ruff`, `pre-commit`
 
 Requires Python >= 3.13
