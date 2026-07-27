@@ -9,6 +9,7 @@ from fastapi.security import HTTPBasic, HTTPBasicCredentials
 
 from .models import TideDataPoint
 from .settings import Settings, get_settings
+from .validators import ensure_utc
 
 # Security setup
 security = HTTPBasic()
@@ -49,9 +50,12 @@ def _predict_tides_sync(
     coef_data: dict, time_array: list[datetime]
 ) -> list[TideDataPoint]:
     """Synchronous helper for tide predictions using utide."""
-    times = [t.timestamp() * 1000 for t in time_array]
+    # Normalize before calling timestamp(): a naive datetime would otherwise
+    # resolve against the server's local timezone, shifting every prediction.
+    utc_times = [ensure_utc(t) for t in time_array]
+    times = [t.timestamp() * 1000 for t in utc_times]
     tide = utide.reconstruct(times, coef_data, verbose=False)
-    return [TideDataPoint(event_date=t, value=h) for t, h in zip(time_array, tide.h)]
+    return [TideDataPoint(event_date=t, value=h) for t, h in zip(utc_times, tide.h)]
 
 
 async def predict_tides(

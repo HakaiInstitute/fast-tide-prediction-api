@@ -12,6 +12,7 @@ from pydantic.alias_generators import to_camel
 from .constituents import read_coefficients
 from .exceptions import StationNotFoundError
 from .settings import get_settings
+from .validators import NAIVE_DATETIME_NOTE, UtcDatetime
 
 # Type alias for numpy arrays in Pydantic models
 NpArray = Annotated[np.ndarray, Field()]
@@ -104,7 +105,8 @@ class TidePredictionRequest(_CamelModel):
     """Request model for POST endpoint with arbitrary datetime list."""
 
     event_dates: Annotated[
-        list[datetime], Field(description="List of ISO8601 datetime strings")
+        list[UtcDatetime],
+        Field(description=f"List of ISO8601 datetime strings. {NAIVE_DATETIME_NOTE}"),
     ]
 
 
@@ -113,7 +115,8 @@ class StationPredictionRequest(_CamelModel):
 
     station_id: str
     event_dates: Annotated[
-        list[datetime], Field(description="List of ISO8601 datetime strings")
+        list[UtcDatetime],
+        Field(description=f"List of ISO8601 datetime strings. {NAIVE_DATETIME_NOTE}"),
     ]
 
 

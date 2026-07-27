@@ -1,5 +1,7 @@
-from fastapi import Depends, FastAPI
+from fastapi import Depends, FastAPI, Request
+from fastapi.responses import JSONResponse
 
+from .exceptions import CoefficientsNotFoundError, StationNotFoundError
 from .routes import router
 from .utils import verify_credentials
 
@@ -27,6 +29,11 @@ Canadian Hydrographic Service API** at the URL above.
 This service is provided for research, development, and non-critical applications. It should
 not be used as the sole source of information for safety-critical decisions.
 
+## Time zones
+
+Datetimes supplied without a UTC offset are interpreted as UTC, never as the server's local
+time, and all returned timestamps are UTC.
+
 ## Attribution
 
 Tidal data and harmonic constituents are derived from observations provided by the Canadian
@@ -48,5 +55,22 @@ Hydrographic Service, Fisheries and Oceans Canada.
         },
     ],
 )
+
+
+@app.exception_handler(StationNotFoundError)
+async def station_not_found_handler(
+    request: Request, exc: StationNotFoundError
+) -> JSONResponse:
+    """Translate an unknown station id into a 404."""
+    return JSONResponse(status_code=404, content={"detail": str(exc)})
+
+
+@app.exception_handler(CoefficientsNotFoundError)
+async def coefficients_not_found_handler(
+    request: Request, exc: CoefficientsNotFoundError
+) -> JSONResponse:
+    """Translate missing harmonic coefficients into a 404."""
+    return JSONResponse(status_code=404, content={"detail": str(exc)})
+
 
 app.include_router(router)
