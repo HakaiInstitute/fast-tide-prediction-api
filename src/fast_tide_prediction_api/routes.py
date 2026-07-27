@@ -21,10 +21,13 @@ from .models import (
     TimeSeriesCode,
 )
 from .settings import Settings, get_settings
-from .utils import load_stations_df, predict_tides
+from .utils import load_stations_df, predict_tides, verify_credentials
 from .validators import NAIVE_DATETIME_NOTE, check_prediction_point_limit, ensure_utc
 
-router = APIRouter(prefix="/api/v1")
+# Auth is applied to the router rather than to the app, so that the unauthenticated
+# /health probe defined in main.py stays outside it while every data route below
+# still requires credentials.
+router = APIRouter(prefix="/api/v1", dependencies=[Depends(verify_credentials)])
 
 
 @router.get(

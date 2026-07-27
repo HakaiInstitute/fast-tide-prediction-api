@@ -150,6 +150,48 @@ def test_missing_credentials_returns_401(client):
     assert unauthenticated.get("/api/v1/stations").status_code == 401
 
 
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        ("GET", "/api/v1/stations"),
+        ("GET", f"/api/v1/stations/{STATION_WITH_COEFS}"),
+        ("GET", f"/api/v1/stations/{STATION_WITH_COEFS}/data"),
+        ("GET", f"/api/v1/stations/{STATION_WITH_COEFS}/data/plot"),
+        ("POST", f"/api/v1/stations/{STATION_WITH_COEFS}/data"),
+        ("POST", "/api/v1/stations/data/bulk"),
+    ],
+)
+def test_every_data_route_still_requires_credentials(method, path):
+    """Regression guard: auth moved from the app onto the router for /health.
+
+    401 must win over any other failure, including the missing query params and
+    request bodies these calls deliberately omit.
+    """
+    unauthenticated = TestClient(app, raise_server_exceptions=False)
+    assert unauthenticated.request(method, path).status_code == 401
+
+
+def test_health_is_reachable_without_credentials():
+    unauthenticated = TestClient(app, raise_server_exceptions=False)
+    response = unauthenticated.get("/health")
+    assert response.status_code == 200
+    assert response.json() == {"status": "ok"}
+
+
+def test_health_reports_unhealthy_when_station_data_is_missing(monkeypatch, tmp_path):
+    """A misconfigured data path must be a 503, not a 500 or a stack trace."""
+    monkeypatch.setenv(
+        "FAST_TIDE_PREDICTION_STATION_DATA_PATH", str(tmp_path / "nonexistent.parquet")
+    )
+    clear_caches()
+
+    unauthenticated = TestClient(app, raise_server_exceptions=False)
+    response = unauthenticated.get("/health")
+
+    assert response.status_code == 503
+    assert response.json()["status"] == "unhealthy"
+
+
 def test_unknown_station_returns_404(client):
     response = client.get(f"/api/v1/stations/{UNKNOWN_STATION}")
     assert response.status_code == 404
