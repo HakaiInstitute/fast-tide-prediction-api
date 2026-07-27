@@ -41,5 +41,10 @@ ENV PATH="/app/.venv/bin:$PATH"
 # Copy source code
 COPY --chown=nonroot:nonroot . /app
 
+# Stamped by CI with the commit SHA so Sentry attributes events to a build.
+# Kept last so changing it only invalidates this layer. Empty for local builds.
+ARG SENTRY_RELEASE=""
+ENV SENTRY_RELEASE=${SENTRY_RELEASE}
+
 # Run the FastAPI application by default
 CMD ["fastapi", "run", "--host", "0.0.0.0", "src/fast_tide_prediction_api/main.py"]
