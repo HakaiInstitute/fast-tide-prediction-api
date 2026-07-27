@@ -348,3 +348,9 @@ async def plot_station_data(
     )
     fig.update_layout(title_x=0.5)
     return fig.to_html(include_plotlyjs="cdn", full_html=(not div_only))
+
+
+@router.get("/sentry-debug")
+async def trigger_error():
+    division_by_zero = 1 / 0
+    return division_by_zero
