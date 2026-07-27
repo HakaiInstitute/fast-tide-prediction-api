@@ -8,6 +8,7 @@ import polars as pl
 from fastapi import APIRouter, Body, Depends, HTTPException, Path, Query
 from fastapi.responses import HTMLResponse
 
+from .exceptions import CoefficientsNotFoundError, StationNotFoundError
 from .models import (
     RESOLUTION_MINUTES,
     Resolution,
@@ -19,9 +20,14 @@ from .models import (
     TidePredictionRequest,
     TimeSeriesCode,
 )
-from .utils import load_stations_df, predict_tides
+from .settings import Settings, get_settings
+from .utils import load_stations_df, predict_tides, verify_credentials
+from .validators import NAIVE_DATETIME_NOTE, check_prediction_point_limit, ensure_utc
 
-router = APIRouter(prefix="/api/v1")
+# Auth is applied to the router rather than to the app, so that the unauthenticated
+# /health probe defined in main.py stays outside it while every data route below
+# still requires credentials.
+router = APIRouter(prefix="/api/v1", dependencies=[Depends(verify_credentials)])
 
 
 @router.get(
@@ -41,10 +47,22 @@ async def get_stations(
 ) -> list[Station]:
     """Retrieves all stations matching specified filters."""
     if name:
-        pattern = f"(?i){name}"
+        # Literal substring match: the name is user input and must never be
+        # compiled as a regex.
+        needle = name.lower()
+
+        def _contains(column: str) -> pl.Expr:
+            # A null alternativeName must not match, and must not null out the
+            # whole predicate under Kleene logic.
+            return (
+                pl.col(column)
+                .str.to_lowercase()
+                .str.contains(needle, literal=True)
+                .fill_null(False)
+            )
+
         stations = stations.filter(
-            pl.col("officialName").str.contains(pattern)
-            | pl.col("alternativeName").str.contains(pattern)
+            _contains("officialName") | _contains("alternativeName")
         )
     return [
         Station(**row) for row in stations.sort("officialName").collect().to_dicts()
@@ -76,29 +94,37 @@ async def get_station_data(
         datetime,
         Query(
             alias="from",
-            description="Start date in ISO 8601 format.",
-            example="2025-12-15T15:45:00Z",
+            description=f"Start date in ISO 8601 format. {NAIVE_DATETIME_NOTE}",
+            examples=["2025-12-15T15:45:00Z"],
         ),
     ],
     end_time: Annotated[
         datetime,
         Query(
             alias="to",
-            description="End date in ISO 8601 format.",
-            example="2025-12-16T15:45:00Z",
+            description=f"End date in ISO 8601 format. {NAIVE_DATETIME_NOTE}",
+            examples=["2025-12-16T15:45:00Z"],
         ),
     ],
     time_series_code: Annotated[
         TimeSeriesCode, Query(description="Code of the time series.")
-    ] = "wlp",
+    ] = TimeSeriesCode.WLP,
     resolution: Annotated[
         Resolution | None,
         Query(
             description="Resolution of time series data. Defaults to 1min data for 'wlp_hilo', otherwise 15min."
         ),
     ] = None,
+    settings: Settings = Depends(get_settings),
 ) -> list[TideDataPoint]:
-    """Retrieves time series data using filters for time span, resolution, and code."""
+    """Retrieves time series data using filters for time span, resolution, and code.
+
+    Datetimes without a UTC offset are interpreted as UTC, not as the server's
+    local time. All returned timestamps are UTC.
+    """
+    start_time = ensure_utc(start_time)
+    end_time = ensure_utc(end_time)
+
     coef = await TideCoefficients.from_station_id(station_id)
 
     if start_time >= end_time:
@@ -117,16 +143,14 @@ async def get_station_data(
     minutes = RESOLUTION_MINUTES[resolution]
     time_delta_total = end_time - start_time
     num_points = int(time_delta_total.total_seconds() / (minutes * 60)) + 1
+    check_prediction_point_limit(num_points, settings.max_prediction_points)
 
     time_array = [
         start_time + timedelta(minutes=i * minutes) for i in range(num_points)
     ]
     tides = await predict_tides(coef.model_dump(), time_array)
 
-    if time_series_code == TimeSeriesCode.WLP:
-        return [t.round(3) for t in tides]
-
-    elif time_series_code == TimeSeriesCode.WLP_HILO:
+    if time_series_code == TimeSeriesCode.WLP_HILO:
         # Filter to only high and low tides (local maxima and minima)
         if len(tides) < 3:
             return []
@@ -144,8 +168,7 @@ async def get_station_data(
 
         return await asyncio.to_thread(_filter_extrema, tides)
 
-    else:
-        raise HTTPException(status_code=400, detail="Invalid time series code")
+    return [t.round(3) for t in tides]
 
 
 @router.post(
@@ -160,14 +183,23 @@ async def post_station_data(
         TidePredictionRequest,
         Body(description="Times to predict in ISO 8601 format."),
     ],
+    settings: Settings = Depends(get_settings),
 ) -> list[TideDataPoint]:
-    """Retrieves time series data at arbitrary datetime points."""
+    """Retrieves time series data at arbitrary datetime points.
+
+    Datetimes without a UTC offset are interpreted as UTC, not as the server's
+    local time. All returned timestamps are UTC.
+    """
     coef = await TideCoefficients.from_station_id(station_id)
 
     if not request.event_dates:
         raise HTTPException(
             status_code=400, detail="At least one datetime must be provided"
         )
+
+    check_prediction_point_limit(
+        len(request.event_dates), settings.max_prediction_points
+    )
 
     tides = await predict_tides(coef.model_dump(), request.event_dates)
     return [t.round(3) for t in tides]
@@ -192,16 +224,24 @@ async def post_bulk_station_data(
             le=10000,
         ),
     ] = 1000,
+    settings: Settings = Depends(get_settings),
 ) -> list[StationTideData]:
     """Retrieves time series data for multiple stations at arbitrary datetime points.
 
     Processes stations sequentially and batches event dates within each station
     to manage memory usage efficiently.
+
+    Datetimes without a UTC offset are interpreted as UTC, not as the server's
+    local time. All returned timestamps are UTC.
     """
     if not requests:
         raise HTTPException(
             status_code=400, detail="At least one station request must be provided"
         )
+
+    check_prediction_point_limit(
+        sum(len(req.event_dates) for req in requests), settings.max_prediction_points
+    )
 
     results = []
 
@@ -235,11 +275,15 @@ async def post_bulk_station_data(
             # Clear references to help with memory management
             del coef, coef_dict, all_tides
 
-        except Exception as e:
-            # If a station fails, raise error to let user know which station failed
+        except (StationNotFoundError, CoefficientsNotFoundError) as e:
+            # Name the offending station, since the caller passed many. Only
+            # genuine not-found errors map to 404: a corrupt coefficient file
+            # (CoefficientsFormatError) is a server-side data problem and must
+            # propagate as a 500, exactly as it does on the single-station
+            # routes.
             raise HTTPException(
                 status_code=404,
-                detail=f"Failed to get predictions for station {req.station_id}: {str(e)}",
+                detail=f"Failed to get predictions for station {req.station_id}: {e}",
             ) from e
 
     return results
@@ -257,16 +301,16 @@ async def plot_station_data(
         datetime,
         Query(
             alias="from",
-            description="Start date in ISO 8601 format.",
-            example="2025-12-15T15:45:00Z",
+            description=f"Start date in ISO 8601 format. {NAIVE_DATETIME_NOTE}",
+            examples=["2025-12-15T15:45:00Z"],
         ),
     ],
     end_time: Annotated[
         datetime,
         Query(
             alias="to",
-            description="End date in ISO 8601 format.",
-            example="2025-12-16T15:45:00Z",
+            description=f"End date in ISO 8601 format. {NAIVE_DATETIME_NOTE}",
+            examples=["2025-12-16T15:45:00Z"],
         ),
     ],
     resolution: Annotated[
@@ -275,12 +319,22 @@ async def plot_station_data(
     div_only: Annotated[
         bool, Query(description="Return an HTML div element instead of complete page.")
     ] = False,
+    settings: Settings = Depends(get_settings),
 ):
-    """Retrieves time series data using filters for time span, resolution, and code."""
+    """Retrieves time series data using filters for time span, resolution, and code.
+
+    Datetimes without a UTC offset are interpreted as UTC, not as the server's
+    local time. All returned timestamps are UTC.
+    """
     station = await Station.from_station_id(station_id)
 
     data = await get_station_data(
-        station_id, start_time, end_time, TimeSeriesCode.WLP, resolution
+        station_id,
+        ensure_utc(start_time),
+        ensure_utc(end_time),
+        TimeSeriesCode.WLP,
+        resolution,
+        settings,
     )
     df = pl.DataFrame(data)
 

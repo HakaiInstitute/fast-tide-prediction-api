@@ -13,6 +13,9 @@ class Settings(BaseSettings):
     )
     auth_username: str = "admin"
     auth_password: str = "admin"
+    # Upper bound on the number of tide predictions a single request may
+    # materialize. Unbounded requests can exhaust memory and block workers.
+    max_prediction_points: int = 500_000
 
     model_config = SettingsConfigDict(env_prefix="fast_tide_prediction_", frozen=True)
 
