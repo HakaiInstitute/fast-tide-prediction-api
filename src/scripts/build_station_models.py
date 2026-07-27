@@ -1,20 +1,20 @@
 import asyncio
+import calendar
 import csv
 import json
-from datetime import date, datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from itertools import pairwise
 from pathlib import Path
-from time import sleep
 
-import httpx
 import polars as pl
 import pyarrow.parquet as pq
 import utide
-from prefect import flow, task
+from prefect import flow, get_run_logger, task
 from prefect.artifacts import create_table_artifact
 from prefect.client.orchestration import get_client
 
-from .config import TIDE_COMPONENTS_DIR
+from . import chs
+from .config import FAILED_BUILDS_FILE, TIDE_COMPONENTS_DIR
 
 CONCURRENCY_LIMITS = {
     "chs-api": 1,
@@ -22,6 +22,14 @@ CONCURRENCY_LIMITS = {
     "disk": 4,
     "heavy": 1,
 }
+
+# Most history to feed into the harmonic analysis, when the station has it.
+MAX_HISTORY = timedelta(days=365 * 4)
+
+# Nudge the final request past the last observation. The CHS docs do not say
+# whether `to` is inclusive, so this guarantees the last observation is fetched
+# either way; duplicates from overlapping batch edges are dropped afterwards.
+BATCH_END_PADDING = timedelta(seconds=1)
 
 
 async def setup_concurrency_limits():
@@ -34,70 +42,114 @@ def get_output_path(station_id: str) -> Path:
     return TIDE_COMPONENTS_DIR / f"coefs_{station_id}.parquet"
 
 
-@task(retries=3, tags=["chs-api"])
-def get_stations(region_code: str = "PAC") -> list[dict]:
-    sleep(2)
-    stations = httpx.get(
-        "https://api.iwls-sine.azure.cloud-nuage.dfo-mpo.gc.ca/api/v1/stations",
-        params={
-            "chs-region-code": region_code,
-        },
-        timeout=10,
+def _add_months(dt: datetime, months: int) -> datetime:
+    """Advance a datetime by whole calendar months, clamping to month length."""
+    month_index = dt.month - 1 + months
+    year = dt.year + month_index // 12
+    month = month_index % 12 + 1
+    day = min(dt.day, calendar.monthrange(year, month)[1])
+    return dt.replace(year=year, month=month, day=day)
+
+
+def _format_timestamp(dt: datetime) -> str:
+    """Render a datetime as the UTC ISO 8601 string the CHS API expects."""
+    if dt.tzinfo is not None:
+        dt = dt.astimezone(timezone.utc)
+    return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def build_batch_boundaries(start_date: datetime, end_date: datetime) -> list[datetime]:
+    """Return the batch edges covering all of [start_date, end_date].
+
+    The CHS API caps a single response at roughly a month of hourly data, so the
+    span is walked in calendar-month steps. The final edge sits just past
+    ``end_date`` so the trailing partial month is requested too, and no batch is
+    allowed to exceed the documented maximum span.
+    """
+    if end_date <= start_date:
+        raise ValueError(f"end_date {end_date} must be after start_date {start_date}")
+
+    boundaries = [start_date]
+    step = 1
+    while (boundary := _add_months(start_date, step)) < end_date:
+        boundaries.append(boundary)
+        step += 1
+    boundaries.append(end_date + BATCH_END_PADDING)
+
+    # Keep every batch within the span the API will serve.
+    max_span = timedelta(days=chs.MAX_BATCH_DAYS)
+    capped = [boundaries[0]]
+    for boundary in boundaries[1:]:
+        while boundary - capped[-1] > max_span:
+            capped.append(capped[-1] + max_span)
+        capped.append(boundary)
+    return capped
+
+
+def build_date_batches(
+    start_date: datetime, end_date: datetime
+) -> list[tuple[str, str]]:
+    """Return ``(from, to)`` request parameters covering [start_date, end_date]."""
+    boundaries = build_batch_boundaries(start_date, end_date)
+    return [
+        (_format_timestamp(from_), _format_timestamp(to_))
+        for from_, to_ in pairwise(boundaries)
+    ]
+
+
+def records_to_tide_frame(records: list[dict]) -> pl.DataFrame:
+    """Turn raw CHS observations into a sorted, duplicate-free tide frame.
+
+    Consecutive batches share a boundary timestamp, so the same observation can
+    come back twice. utide.solve must not see duplicated times.
+    """
+    return (
+        pl.DataFrame(records)
+        .select(
+            pl.col("eventDate")
+            .str.to_datetime(format="%Y-%m-%dT%H:%M:%SZ")
+            .alias("time"),
+            pl.col("value").alias("elevation"),
+        )
+        .unique(subset="time", keep="first")
+        .sort("time")
     )
-    if stations.is_success:
-        return stations.json()
-
-    raise ValueError("Something went wrong")
-
-
-@task(retries=5, tags=["chs-api"])
-def _get_tide_data_batch(
-    station_id: str,
-    from_: str,
-    to_: str,
-    time_series_code: str = "wlp",
-):
-    sleep(2)
-    res = httpx.get(
-        f"https://api.iwls-sine.azure.cloud-nuage.dfo-mpo.gc.ca/api/v1/stations/{station_id}/data",
-        params={
-            "time-series-code": time_series_code,
-            "from": from_,
-            "to": to_,
-            "resolution": "SIXTY_MINUTES",
-        },
-        timeout=10,
-    )
-    res.raise_for_status()
-    return res.json()
 
 
 @task(retries=3)
 def get_tide_data(
     station_id: str,
-    start_date: datetime | date,
-    end_date: datetime | date,
+    start_date: datetime,
+    end_date: datetime,
     time_series_code: str = "wlp",
 ):
-    date_range = pl.date_range(
-        start=start_date, end=end_date, interval="1mo", eager=True
-    )
-    dates = [d.strftime("%Y-%m-%dT%H:%M:%SZ") for d in date_range]
+    logger = get_run_logger()
 
-    result = []
-    paired_dates = list(pairwise(dates))
-
-    for from_, to_ in paired_dates:
-        d = _get_tide_data_batch(
-            station_id, from_, to_, time_series_code=time_series_code
+    records = []
+    for from_, to_ in build_date_batches(start_date, end_date):
+        records.extend(
+            chs.get_tide_data_batch(
+                station_id, from_, to_, time_series_code=time_series_code
+            )
         )
-        result.extend(d)
 
-    df = pl.DataFrame(result)
-    return df.select(
-        pl.col("eventDate").str.to_datetime(format="%Y-%m-%dT%H:%M:%SZ").alias("time"),
-        pl.col("value").alias("elevation"),
-    )
+    if not records:
+        raise ValueError(
+            f"CHS returned no {time_series_code} observations for station "
+            f"{station_id} between {_format_timestamp(start_date)} and "
+            f"{_format_timestamp(end_date)}"
+        )
+
+    df = records_to_tide_frame(records)
+    if (duplicates := len(records) - len(df)) > 0:
+        logger.info(
+            "Dropped %s duplicate timestamps from %s batch boundaries for station %s",
+            duplicates,
+            time_series_code,
+            station_id,
+        )
+
+    return df
 
 
 @task(tags=["heavy"])
@@ -181,7 +233,6 @@ def save_coefficients(coefs, station):
     pq.write_table(arrow_table, output_path, compression="zstd")
 
 
-@task
 def get_time_series(station) -> tuple[str | None, str | None]:
     time_series_available = {s["code"]: s["id"] for s in station["timeSeries"]}
 
@@ -193,26 +244,41 @@ def get_time_series(station) -> tuple[str | None, str | None]:
         return None, None
 
 
-@task(retries=3, tags=["chs-api"])
-def get_station_data_holdings(station):
-    sleep(2)
-    res = httpx.get(
-        f"https://api.iwls-sine.azure.cloud-nuage.dfo-mpo.gc.ca/api/v1/stations/{station['id']}/holdings"
-    )
-    res.raise_for_status()
-    holdings = res.json()
-    return {h["timeSeriesId"]: h["dataHoldings"] for h in holdings}
+def _parse_holding_date(value: str) -> datetime:
+    """Parse a CHS holdings timestamp, treating a naive value as UTC."""
+    parsed = datetime.fromisoformat(value)
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=timezone.utc)
+    return parsed
 
 
-@task
-def get_start_end_dates(station, timeseries_id) -> tuple[datetime, datetime]:
-    holdings = get_station_data_holdings(station)
-    dates = holdings[timeseries_id][-1]
-    date_start = datetime.fromisoformat(dates["dateStart"])
-    date_end = datetime.fromisoformat(dates["dateEnd"])
+def get_start_end_dates(
+    holdings: dict[str, list[dict]],
+    timeseries_id: str,
+    max_history: timedelta = MAX_HISTORY,
+) -> tuple[datetime, datetime] | None:
+    """Pick the most recent data window for a time series.
 
-    # Need a year of data if possible or max amount available
-    date_start = max(date_start, date_end - timedelta(days=365 * 4))
+    Holdings are not guaranteed to arrive in date order, so the window ending
+    latest is selected explicitly. Returns ``None`` when the time series has no
+    usable holdings, so the caller can record a clear skip reason instead of
+    raising a KeyError into the generic failure path.
+    """
+    windows = [
+        (_parse_holding_date(h["dateEnd"]), _parse_holding_date(h["dateStart"]))
+        for h in holdings.get(timeseries_id) or []
+        if h.get("dateStart") and h.get("dateEnd")
+    ]
+    if not windows:
+        return None
+
+    date_end, date_start = max(windows)
+
+    # Use as much history as utide can get, up to MAX_HISTORY.
+    date_start = max(date_start, date_end - max_history)
+    if date_end <= date_start:
+        return None
+
     return date_start, date_end
 
 
@@ -235,7 +301,16 @@ def process_station(station: dict):
             "reason": "no valid timeseries",
         }
 
-    start_date, end_date = get_start_end_dates(station, timeseries_id)
+    holdings = chs.get_station_data_holdings(station["id"])
+    window = get_start_end_dates(holdings, timeseries_id)
+    if window is None:
+        return {
+            "station": station["officialName"],
+            "status": "skipped",
+            "reason": f"no data holdings for time series {code} ({timeseries_id})",
+        }
+
+    start_date, end_date = window
     tide_data = get_tide_data(
         station["id"],
         start_date,
@@ -248,46 +323,50 @@ def process_station(station: dict):
     return {"station": station["officialName"], "status": "completed"}
 
 
-@flow
+@flow(log_prints=True)
 def build_station_models():
+    logger = get_run_logger()
+
     asyncio.run(setup_concurrency_limits())
     TIDE_COMPONENTS_DIR.mkdir(parents=True, exist_ok=True)
+    FAILED_BUILDS_FILE.parent.mkdir(parents=True, exist_ok=True)
 
-    stations = get_stations()
+    stations = chs.get_stations()
     stations.sort(key=lambda s: s["officialName"])
 
-    existing_model_ids = {
-        s.stem[len("coefs_") :] for s in TIDE_COMPONENTS_DIR.glob("*.parquet")
-    }
-    print(len(stations))
-
-    # Remove stations from list that are already processed
-    stations = [s for s in stations if s["id"] not in existing_model_ids]
-    print(len(stations))
-
-    failed_csv_path = TIDE_COMPONENTS_DIR.parents[1] / "failed_to_build.csv"
+    # process_station is the single place that decides whether a station is
+    # already built, so that skipped stations still show up in the results.
+    already_built = sum(1 for s in stations if get_output_path(s["id"]).exists())
+    logger.info("Fetched %s stations from the CHS API", len(stations))
+    logger.info(
+        "%s stations already have a model and will be skipped, %s left to build",
+        already_built,
+        len(stations) - already_built,
+    )
 
     futures = process_station.map(stations)
     results = []
-    for future, station in zip(futures, stations):
-        try:
-            results.append(future.result())
-        except Exception as e:
-            error_info = {
-                "station": station["officialName"],
-                "status": "failed",
-                "error": str(e),
-            }
-            results.append(error_info)
+    with open(FAILED_BUILDS_FILE, "w", newline="", encoding="utf-8") as f:
+        writer = csv.DictWriter(f, fieldnames=["station_id", "station_name", "error"])
+        writer.writeheader()
 
-            # Append failure to CSV file
-            file_exists = failed_csv_path.exists()
-            with open(failed_csv_path, "a", newline="", encoding="utf-8") as f:
-                writer = csv.DictWriter(
-                    f, fieldnames=["station_id", "station_name", "error"]
+        for future, station in zip(futures, stations):
+            try:
+                results.append(future.result())
+            except Exception as e:
+                logger.warning(
+                    "Failed to build model for %s (%s): %s",
+                    station["officialName"],
+                    station["id"],
+                    e,
                 )
-                if not file_exists:
-                    writer.writeheader()
+                results.append(
+                    {
+                        "station": station["officialName"],
+                        "status": "failed",
+                        "error": str(e),
+                    }
+                )
                 writer.writerow(
                     {
                         "station_id": station["id"],
@@ -295,6 +374,7 @@ def build_station_models():
                         "error": str(e),
                     }
                 )
+                f.flush()
 
     return results
 
