@@ -15,7 +15,14 @@ import utide
 from prefect import flow, task
 
 from ..fast_tide_prediction_api.constituents import write_coefficients
-from .config import TIDE_COMPONENTS_DIR
+from .config import HAKAI_PRUTH_BAY, TIDE_COMPONENTS_DIR
+
+# The latitude used to solve the model must match the one advertised for the
+# station, so both come from config.HAKAI_PRUTH_BAY rather than being repeated
+# here. utide uses it to compute nodal corrections, so a mismatch between the
+# solved model and the published station position would be a real error.
+STATION_ID = HAKAI_PRUTH_BAY["id"]
+LATITUDE = HAKAI_PRUTH_BAY["latitude"]
 
 
 @task
@@ -35,14 +42,14 @@ def solve_pruth_coefs(df: pl.DataFrame) -> utide.utilities.Bunch:
     Solve tidal constituents for Pruth Bay using robust method.
 
     Uses custom parameters optimized for this location:
-    - lat: 51.654504 (Pruth Bay latitude)
+    - lat: config.HAKAI_PRUTH_BAY["latitude"]
     - method: "robust" (more resistant to outliers)
     - Rayleigh_min: 1 (stricter constituent separation)
     """
     coefs = utide.solve(
         df["time"].to_numpy(),
         df["elevation"].to_numpy(),
-        lat=51.654504,
+        lat=LATITUDE,
         conf_int="MC",
         method="robust",
         Rayleigh_min=1,
@@ -66,7 +73,7 @@ def solve_pruth_coefs(df: pl.DataFrame) -> utide.utilities.Bunch:
 
 
 @task(tags=["disk"])
-def save_coefficients(coefs: utide.utilities.Bunch, station_id: str = "hakaipruthbay"):
+def save_coefficients(coefs: utide.utilities.Bunch, station_id: str = STATION_ID):
     """Save tide coefficients as Parquet for efficient loading."""
     # The on-disk format is owned by the API package, which is the only reader.
     output_path = write_coefficients(coefs, station_id, TIDE_COMPONENTS_DIR)
@@ -94,7 +101,7 @@ def build_hakaipruthbay_model(
     coefs = solve_pruth_coefs(df)
 
     # Save to Parquet format
-    save_coefficients(coefs, station_id="hakaipruthbay")
+    save_coefficients(coefs, station_id=STATION_ID)
 
     print("\n✓ Hakai Pruth Bay model complete")
 
