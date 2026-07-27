@@ -150,7 +150,7 @@ class _CoeffAux(_NumpyModel):
     opt: _CoeffOpt
 
 
-@lru_cache(maxsize=128)
+@lru_cache(maxsize=512)
 def _load_tide_coefficients_cached(
     station_id: str, constituents_dir: str, storage_key: str
 ) -> "TideCoefficients":
@@ -171,7 +171,12 @@ def _load_tide_coefficients_cached(
             file missing e.g. `reftime` would otherwise reconstruct against a
             bogus epoch and return wrong-but-plausible water levels.
 
-    Caches up to 128 stations (~1MB) for improved performance.
+    Caches up to 512 stations, comfortably above the ~320 stations that have
+    models built. The previous bound of 128 was below the station count, so
+    traffic spread across stations evicted entries that were about to be needed
+    again and every miss cost two object reads (see `read_coefficients`). The
+    whole set is ~1MB of arrays, so caching all of it is cheaper than the
+    reloads.
     """
     # Reconstruct storage_options from storage_key
     storage_options = {"skip_signature": "true"} if storage_key == "s3" else {}
