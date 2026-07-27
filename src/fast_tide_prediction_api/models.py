@@ -1,6 +1,4 @@
 import asyncio
-import json
-import os
 from datetime import datetime
 from enum import Enum
 from functools import lru_cache
@@ -11,7 +9,8 @@ import polars as pl
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from pydantic.alias_generators import to_camel
 
-from .exceptions import CoefficientsNotFoundError, StationNotFoundError
+from .constituents import read_coefficients
+from .exceptions import StationNotFoundError
 from .settings import get_settings
 
 # Type alias for numpy arrays in Pydantic models
@@ -164,35 +163,33 @@ def _load_tide_coefficients_cached(
 
     Raises:
         CoefficientsNotFoundError: If coefficient file not found or cannot be read
+        CoefficientsFormatError: If the file is readable but does not match the
+            expected format (see `constituents`). Nothing is defaulted here: a
+            file missing e.g. `reftime` would otherwise reconstruct against a
+            bogus epoch and return wrong-but-plausible water levels.
 
     Caches up to 128 stations (~1MB) for improved performance.
     """
-    coef_path = os.path.join(constituents_dir, f"coefs_{station_id}.parquet")
-
     # Reconstruct storage_options from storage_key
     storage_options = {"skip_signature": "true"} if storage_key == "s3" else {}
 
-    try:
-        df = pl.read_parquet(coef_path, storage_options=storage_options)
-        metadata = (
-            pl.read_parquet_metadata(coef_path, storage_options=storage_options) or {}
-        )
-    except Exception as e:
-        raise CoefficientsNotFoundError(station_id) from e
+    coefficients = read_coefficients(station_id, constituents_dir, storage_options)
+    df = coefficients.constituents
+    metadata = coefficients.metadata
 
     return TideCoefficients(
         constituent_name=df["constituent_name"].to_numpy(),
         amplitude=df["amplitude"].to_numpy(),
         phase=df["phase"].to_numpy(),
         amplitude_ci=df["amplitude_ci"].to_numpy(),
-        mean=float(metadata.get("mean", "0.0")),
-        slope=float(metadata.get("slope", "0.0")),
+        mean=metadata.mean,
+        slope=metadata.slope,
         aux=_CoeffAux(
             frequency=df["frequency"].to_numpy(),
             lind=df["lind"].to_numpy(),
-            reftime=float(metadata.get("reftime", "0.0")),
-            latitude=float(metadata.get("latitude", "0.0")),
-            opt=_CoeffOpt(**json.loads(metadata.get("opt", "{}"))),
+            reftime=metadata.reftime,
+            latitude=metadata.latitude,
+            opt=_CoeffOpt(**metadata.opt),
         ),
     )
 
