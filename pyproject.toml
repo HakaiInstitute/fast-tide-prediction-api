@@ -11,15 +11,26 @@ dependencies = [
     "pydantic-settings>=2.12.0",
     "s3fs>=2025.12.0",
     "plotly[express]>=6.5.0",
+    # Imported directly by the API (models.py, routes.py). Previously only
+    # available transitively via utide/polars, which meant a resolver change
+    # could have broken the deployed image.
+    "numpy>=2.3.5",
 ]
 
 [dependency-groups]
 dev = [
     "ruff>=0.14.8",
     "httpx>=0.28.1",
-    "numpy>=2.3.5",
-    "plotly>=6.5.0",
     "prefect>=3.6.5",
     "pre-commit>=4.5.0",
+    # Used by src/scripts/ to write coefficient parquet metadata; the API
+    # reads parquet through polars and does not need pyarrow.
     "pyarrow>=22.0.0",
+    "pytest>=8.4.2",
 ]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# The project is not installed into the venv, so tests import it as
+# `src.fast_tide_prediction_api...` / `src.scripts...` from the repo root.
+pythonpath = ["."]

@@ -134,7 +134,7 @@ The API is configured to read from these S3 paths with anonymous access enabled.
 Start the FastAPI development server with auto-reload:
 
 ```bash
-fastapi dev ./src/fast_tide_predictions_api/main.py
+fastapi dev ./src/fast_tide_prediction_api/main.py
 ```
 
 The API will be available at `http://127.0.0.1:8000`
@@ -150,9 +150,10 @@ The API provides the following endpoints (all require HTTP Basic Authentication)
 - `GET /api/v1/stations/{station_id}` - Get specific station details
 - `GET /api/v1/stations/{station_id}/data` - Get tide predictions for a time range
     - Supports `wlp` (water level predictions) and `wlp-hilo` (high/low tides only)
-    - Configurable resolution: ONE_MINUTE, FIFTEEN_MINUTES, THIRTY_MINUTES, SIXTY_MINUTES
+    - Configurable resolution: ONE_MINUTE, THREE_MINUTES, FIVE_MINUTES, FIFTEEN_MINUTES, SIXTY_MINUTES
     - Defaults to 1min for wlp-hilo, 15min for wlp
 - `POST /api/v1/stations/{station_id}/data` - Get predictions at arbitrary times
+- `POST /api/v1/stations/data/bulk` - Get predictions for multiple stations at arbitrary times
 - `GET /api/v1/stations/{station_id}/data/plot` - Interactive Plotly visualization
 
 ### Authentication
@@ -209,7 +210,7 @@ This will build and run the container with the configuration specified in `compo
 │   │   ├── build_hakaipruthbay_model.py   # Custom workflow for Hakai Pruth
 │   │   ├── pull_station_data.py        # Station metadata extraction
 │   │   └── config.py                   # Shared configuration
-│   └── fast_tide_predictions_api/  # FastAPI application
+│   └── fast_tide_prediction_api/  # FastAPI application
 │       ├── main.py                 # App definition
 │       ├── routes.py               # API endpoints
 │       ├── models.py               # Pydantic models
@@ -235,6 +236,20 @@ uv run ruff check
 # Format code
 uv run ruff format
 ```
+
+### Tests
+
+```bash
+uv run pytest
+```
+
+Tests are hermetic: they build their own station metadata and coefficient fixtures in a
+temporary directory and point the app at them via the `FAST_TIDE_PREDICTION_*` environment
+variables. They do **not** read the gitignored `data/` directory and do **not** contact the
+CHS API, so they run in CI where neither is available.
+
+Linting, format checking, and tests run on every pull request and on pushes to `main`
+via `.github/workflows/test.yml`.
 
 ### Monitoring Prefect Workflows
 
@@ -271,8 +286,8 @@ Files are compressed with ZSTD for efficient storage (~5.6 KB per station).
 ## Dependencies
 
 - **Python**: >= 3.13
-- **Core (API)**: `fastapi`, `utide`, `polars`, `pydantic`, `pydantic-settings`, `s3fs`, `plotly`, `pyarrow`
-- **Dev (Data Processing Scripts)**: `httpx`, `numpy`, `plotly`, `prefect`, `ruff`, `pre-commit`
+- **Core (API)**: `fastapi`, `utide`, `polars`, `pydantic`, `pydantic-settings`, `s3fs`, `plotly`, `numpy`
+- **Dev (Data Processing Scripts)**: `httpx`, `prefect`, `pyarrow`, `pytest`, `ruff`, `pre-commit`
 
 The API supports reading data from S3 buckets with anonymous access, enabling deployment with data stored in cloud
 storage.

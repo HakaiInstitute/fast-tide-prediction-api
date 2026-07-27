@@ -197,5 +197,12 @@ cython_debug/
 .claude/
 
 
+### Linters
+.ruff_cache/
+
 ### Computed data
 data/
+
+# Failure log emitted by src/scripts/build_station_models.py. Older revisions
+# wrote this to the repo root; it now lands under the ignored data/ directory.
+failed_to_build.csv
