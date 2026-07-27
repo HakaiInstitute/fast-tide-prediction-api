@@ -348,3 +348,52 @@ def test_bulk_data_under_cap_succeeds(client, monkeypatch):
         "teststation02",
     ]
     assert all(len(entry["data"]) == 3 for entry in body)
+
+
+def _write_corrupt_coefficients(constituents_dir, station_id):
+    """Write a readable parquet whose metadata is missing a required key."""
+    source = constituents_dir / f"coefs_{STATION_WITH_COEFS}.parquet"
+    metadata = dict(pl.read_parquet_metadata(source))
+    del metadata["reftime"]
+    pl.read_parquet(source).write_parquet(
+        constituents_dir / f"coefs_{station_id}.parquet", metadata=metadata
+    )
+
+
+def test_corrupt_coefficients_are_a_server_error_not_a_404(client, tmp_path):
+    """A corrupt coefficient file is a server-side data problem, so it is a 5xx.
+
+    Regression guard for the interaction between the not-found handlers and
+    CoefficientsFormatError: both subclass DomainError, but only the not-found
+    errors may become a 404. Reporting a corrupt file as 404 would tell callers
+    the station does not exist and hide a broken artifact in the bucket.
+    """
+    _write_corrupt_coefficients(
+        tmp_path / "station_constituents", STATION_WITHOUT_COEFS
+    )
+
+    response = client.get(
+        f"/api/v1/stations/{STATION_WITHOUT_COEFS}/data",
+        params={"from": "2025-06-01T00:00:00Z", "to": "2025-06-01T01:00:00Z"},
+    )
+
+    assert response.status_code == 500
+
+
+def test_bulk_corrupt_coefficients_match_the_single_station_status(client, tmp_path):
+    """The bulk route must not relabel a corrupt file as a 404."""
+    _write_corrupt_coefficients(
+        tmp_path / "station_constituents", STATION_WITHOUT_COEFS
+    )
+
+    response = client.post(
+        "/api/v1/stations/data/bulk",
+        json=[
+            {
+                "stationId": STATION_WITHOUT_COEFS,
+                "eventDates": ["2025-06-01T00:00:00Z"],
+            }
+        ],
+    )
+
+    assert response.status_code == 500

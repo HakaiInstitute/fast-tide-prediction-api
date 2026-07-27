@@ -8,7 +8,7 @@ import polars as pl
 from fastapi import APIRouter, Body, Depends, HTTPException, Path, Query
 from fastapi.responses import HTMLResponse
 
-from .exceptions import DomainError
+from .exceptions import CoefficientsNotFoundError, StationNotFoundError
 from .models import (
     RESOLUTION_MINUTES,
     Resolution,
@@ -275,9 +275,12 @@ async def post_bulk_station_data(
             # Clear references to help with memory management
             del coef, coef_dict, all_tides
 
-        except DomainError as e:
-            # Name the offending station; unexpected errors are left to
-            # propagate so they surface as a logged 500 rather than a 404.
+        except (StationNotFoundError, CoefficientsNotFoundError) as e:
+            # Name the offending station, since the caller passed many. Only
+            # genuine not-found errors map to 404: a corrupt coefficient file
+            # (CoefficientsFormatError) is a server-side data problem and must
+            # propagate as a 500, exactly as it does on the single-station
+            # routes.
             raise HTTPException(
                 status_code=404,
                 detail=f"Failed to get predictions for station {req.station_id}: {e}",
