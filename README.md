@@ -177,7 +177,7 @@ configured. Sentry is completely disabled if `SENTRY_DSN` is unset, so no setup 
 |----------------------------------------|-----------------|--------------------------------------------------------------------------|
 | `SENTRY_DSN`                           | *(unset)*       | Project DSN. Leave unset to disable Sentry entirely.                     |
 | `SENTRY_ENVIRONMENT`                   | `development`   | Environment tag, e.g. `production`.                                      |
-| `SENTRY_RELEASE`                       | *(unset)*       | Release identifier, e.g. the git SHA of the deployed image.              |
+| `SENTRY_RELEASE`                       | *(unset)*       | Release identifier. Baked into the image by CI as the full commit SHA — see [Deployment](#deployment-to-caprover). |
 | `SENTRY_TRACES_SAMPLE_RATE`            | `0.0`           | Fraction of requests traced for performance monitoring. `0.0` = errors only. |
 | `SENTRY_PROFILE_SESSION_SAMPLE_RATE`   | `0.0`           | Fraction of traced requests profiled. Requires a non-zero trace rate.    |
 | `SENTRY_ENABLE_LOGS`                   | `true`          | Forward structured logs to Sentry.                                       |
@@ -195,17 +195,66 @@ to the `main` branch via GitHub Actions.
 - **Container Registry**: `ghcr.io/hakaiinstitute/fast-tide-prediction-api:latest`
 - **Build Process**: Automated via `.github/workflows/` on push to main
 
-### Manual Deployment to CapRover
+### Deployment to CapRover
 
-The container is manually deployed to the Hakai Institute's CapRover instance at `hakai.app`:
-
-```bash
-# The container is deployed using the ghcr.io address
-# Manual deployment is required because CapRover doesn't currently support docker buildx
-```
+Pushes to `main` build the image, push it to GHCR, and then redeploy the Hakai Institute's CapRover instance at
+`hakai.app` automatically. CapRover pulls the prebuilt image rather than building it, so `buildx` support on the
+CapRover host is not required.
 
 The deployed API is available
 at: [https://fast-tide-prediction.server.hakai.app/docs](https://fast-tide-prediction.server.hakai.app/docs)
+
+#### One-time setup
+
+Because the repository (and therefore the GHCR package) is private, CapRover needs credentials to pull the image.
+
+1. Create a GitHub personal access token (classic) with only the `read:packages` scope.
+2. In CapRover, go to **Cluster → Docker Registry Configuration → Add Remote Registry** and enter:
+    - Domain: `ghcr.io`
+    - Username: your GitHub username
+    - Password: the `read:packages` token
+    - Image prefix: `hakaiinstitute` (lowercase)
+3. In the CapRover app, go to **App Configs** and set:
+    - Container HTTP Port: `8000`
+    - The environment variables from `compose.yml` (see [Authentication](#authentication)
+      and [Error Monitoring (Sentry)](#error-monitoring-sentry))
+    - Enable HTTPS and force redirect
+4. In **App Configs**, click **Enable App Token** and copy the generated token.
+5. Add these GitHub Actions repository secrets
+   (**Settings → Secrets and variables → Actions → New repository secret**):
+
+   | Secret               | Value                                                             |
+   |----------------------|-------------------------------------------------------------------|
+   | `CAPROVER_SERVER`    | `https://captain.server.hakai.app`                                |
+   | `CAPROVER_APP_NAME`  | The CapRover app name                                             |
+   | `CAPROVER_APP_TOKEN` | The app token from step 4                                         |
+   | `SENTRY_AUTH_TOKEN`  | Sentry **organization** auth token (fixed `org:ci` scope)         |
+   | `SENTRY_ORG`         | Sentry organization slug                                          |
+   | `SENTRY_PROJECT`     | Sentry project slug                                               |
+
+Each deploy targets the immutable `main-<short-sha>` tag rather than `latest`, so CapRover always pulls the newly built
+image.
+
+#### Sentry releases
+
+Every push to `main` registers a Sentry release named after the full commit SHA and associates the commits it contains,
+which is what powers suspect-commit attribution and regression tracking in the Sentry UI. Two pieces have to agree for
+this to work:
+
+- The workflow builds the image with `--build-arg SENTRY_RELEASE=$GITHUB_SHA`, baking the value into the image so the
+  running app reports it.
+- The `getsentry/action-release` step creates a release with that same SHA before the deploy step runs.
+
+Because the release identity lives in the image, do **not** set `SENTRY_RELEASE` in App Configs — a value there would
+override the baked-in one and go stale. `SENTRY_DSN` and `SENTRY_ENVIRONMENT=production` do belong in App Configs,
+since they are properties of the deploy target rather than the image.
+
+Commit association needs full git history, which is why the checkout step uses `fetch-depth: 0`.
+
+#### Manual deploy
+
+To roll back or deploy a specific build, use **Deployment → Method 6: Deploy via ImageName** in the CapRover app and
+supply a tag, e.g. `ghcr.io/hakaiinstitute/fast-tide-prediction-api:main-a1b2c3d`.
 
 ### Docker Compose (Local Development)
 

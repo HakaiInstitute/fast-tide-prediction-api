@@ -32,7 +32,9 @@ def init_sentry() -> bool:
     sentry_sdk.init(
         dsn=settings.dsn,
         environment=settings.environment,
-        release=settings.release,
+        # Empty string when the image was built without the SENTRY_RELEASE build
+        # arg; normalize to None so Sentry falls back to its own detection.
+        release=settings.release or None,
         traces_sample_rate=settings.traces_sample_rate,
         profile_session_sample_rate=settings.profile_session_sample_rate,
         profile_lifecycle="trace",
