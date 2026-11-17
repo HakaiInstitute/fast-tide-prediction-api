@@ -6,7 +6,10 @@ requires-python = ">=3.13"
 dependencies = [
     "fastapi[standard]>=0.124.2",
     "utide>=0.3.1",
-    "polars>=1.36.1",
+    # `rtcompat` adds the baseline-x86-64 runtime alongside the default one,
+    # which requires AVX2/FMA/BMI. Deploy hosts are VMs whose CPU model can
+    # mask those flags; without it polars warns and then crashes on import.
+    "polars[rtcompat]>=1.36.1",
     "pydantic>=2.12.5",
     "pydantic-settings>=2.12.0",
     "s3fs>=2025.12.0",
