@@ -7,6 +7,8 @@ on:
     branches: [main]
   workflow_dispatch:
 
+permissions: {}
+
 env:
   IMAGE: ghcr.io/hakaiinstitute/fast-tide-prediction-api
 
@@ -14,8 +16,8 @@ jobs:
   build:
     runs-on: ubuntu-latest
     permissions:
-      contents: read
-      packages: write
+      contents: read # check out the code to build
+      packages: write # push the image to GHCR
     outputs:
       tag: ${{ steps.tag.outputs.tag }}
     steps:
@@ -23,6 +25,7 @@ jobs:
         with:
           # Full history so the Sentry release step can associate commits.
           fetch-depth: 0
+          persist-credentials: false
 
       # Immutable per-commit tag that the bump job pins the deployment to.
       - name: Compute image tag
@@ -80,10 +83,13 @@ jobs:
     # CI_TOKEN is only used here, to push to the deployment stack repo.
     permissions: {}
     steps:
+      # Credentials must persist: the step below pushes the bump with them. The
+      # risk artipacked guards against is uploading .git/config as an artifact,
+      # and this job uploads no artifacts.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           repository: HakaiInstitute/hakai-webapps-stacks-uvic1_server_hakai_app
-          token: ${{ secrets.CI_TOKEN }}
+          token: ${{ secrets.CI_TOKEN }} # zizmor: ignore[artipacked]
       - name: Bump image tag
         env:
           TAG: ${{ needs.build.outputs.tag }}

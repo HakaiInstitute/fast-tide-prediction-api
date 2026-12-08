@@ -1,0 +1,30 @@
+name: zizmor
+
+# Static analysis of the GitHub Actions workflows themselves
+# (https://docs.zizmor.sh). Fails on any finding.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions: {}
+
+jobs:
+  zizmor:
+    name: zizmor
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read # check out the workflows to audit
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Run zizmor
+        uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
+        with:
+          # Print findings and fail the job instead of uploading SARIF to code
+          # scanning, so this works as a plain required check.
+          advanced-security: false
+          annotations: true
