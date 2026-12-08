@@ -83,7 +83,7 @@ This script will:
 - Download up to 4 years of tide data per station at 60-minute intervals
 - Perform harmonic analysis using UTide with `method="robust"` and `Rayleigh_min=1`
 - Save coefficients as compressed Parquet files to `data/station_constituents/`
-- Record any failures to `failed_to_build.csv` for debugging
+- Record any failures to `data/failed_to_build.csv` for debugging
 - Skip stations that already have models (enables incremental rebuilds)
 
 **Concurrency**: The workflow uses Prefect concurrency limits to throttle API requests (1 concurrent API call with 2s
@@ -97,10 +97,15 @@ Build the custom model for Hakai Pruth Bay station using local data:
 
 ```bash
 uv run python -m src.scripts.build_hakaipruthbay_model
+
+# Or point it at a different CSV (columns: time, elevation; times in PST)
+uv run python -m src.scripts.build_hakaipruthbay_model --csv-path path/to/tides.csv
 ```
 
-This uses custom parameters (`lat=51.654504`, `method="robust"`, `Rayleigh_min=1`) and saves the coefficients as
-`data/station_constituents/coefs_hakaipruthbay.parquet`.
+By default this reads `src/scripts/PruthTides2018_2025_15min.csv`. It uses custom parameters (`lat=51.654504`,
+`method="robust"`, `Rayleigh_min=1`) and saves the coefficients as
+`data/station_constituents/coefs_hakaipruthbay.parquet`. The station's metadata (name, coordinates) is defined in
+`CUSTOM_STATIONS` in `src/scripts/config.py`.
 
 #### c. Pull Station Metadata
 
@@ -110,8 +115,8 @@ Generate the station metadata file used by the API:
 uv run python -m src.scripts.pull_station_data
 ```
 
-This creates `data/station_data.parquet` containing metadata for all stations that have computed models in
-`data/station_constituents/`.
+This creates `data/station_data.parquet` containing metadata for all CHS stations that have computed models in
+`data/station_constituents/`, plus the custom stations from `src/scripts/config.py`.
 
 ### 3. Sync Model Files to AWS S3
 
@@ -144,7 +149,7 @@ The API will be available at `http://127.0.0.1:8000`
 
 ### API Endpoints
 
-The API provides the following endpoints (all require HTTP Basic Authentication):
+All `/api/v1` endpoints require HTTP Basic Authentication:
 
 - `GET /api/v1/stations` - List all stations (filterable by name)
 - `GET /api/v1/stations/{station_id}` - Get specific station details
@@ -154,19 +159,37 @@ The API provides the following endpoints (all require HTTP Basic Authentication)
     - Defaults to 1min for wlp-hilo, 15min for wlp
 - `POST /api/v1/stations/{station_id}/data` - Get predictions at arbitrary times
 - `POST /api/v1/stations/data/bulk` - Get predictions for multiple stations at arbitrary times
+    - Event dates are processed in batches per station (`batch_size` query parameter, 1–10000, default 1000)
 - `GET /api/v1/stations/{station_id}/data/plot` - Interactive Plotly visualization
+
+One endpoint is unauthenticated:
+
+- `GET /health` - Liveness/readiness probe. Returns `200` if the station data file is readable, `503` otherwise.
+
+Datetimes without a UTC offset are interpreted as UTC, and all returned timestamps are UTC. A request that would
+generate more prediction points than `FAST_TIDE_PREDICTION_MAX_PREDICTION_POINTS` is rejected with `400`.
+
+### Configuration
+
+The API is configured with environment variables:
+
+| Variable                                        | Default                        | Description                                                         |
+|-------------------------------------------------|--------------------------------|---------------------------------------------------------------------|
+| `FAST_TIDE_PREDICTION_STATION_DATA_PATH`        | `data/station_data.parquet`    | Station metadata file. Local path or `s3://` URL.                   |
+| `FAST_TIDE_PREDICTION_STATION_CONSTITUENTS_DIR` | `data/station_constituents`    | Directory of `coefs_{station_id}.parquet` files. Local or `s3://`.  |
+| `FAST_TIDE_PREDICTION_AUTH_USERNAME`            | `admin`                        | HTTP Basic Auth username.                                           |
+| `FAST_TIDE_PREDICTION_AUTH_PASSWORD`            | `admin`                        | HTTP Basic Auth password. **Change this in any deployment.**        |
+| `FAST_TIDE_PREDICTION_MAX_PREDICTION_POINTS`    | `500000`                       | Maximum prediction points a single request may generate.            |
+
+The default data paths are relative to the repository root. S3 paths are read anonymously (unsigned requests), so the
+bucket must be publicly readable. `compose.yml` also sets `AWS_SKIP_SIGNATURE=true` and
+`AWS_EC2_METADATA_DISABLED=true` so the AWS client doesn't go looking for credentials. Do the same in other
+deployments.
 
 ### Authentication
 
-The API uses HTTP Basic Authentication. Default credentials are:
-
-- **Username**: `admin`
-- **Password**: `admin`
-
-These can be configured via environment variables:
-
-- `FAST_TIDE_PREDICTION_AUTH_USERNAME`
-- `FAST_TIDE_PREDICTION_AUTH_PASSWORD`
+The API uses HTTP Basic Authentication. The default credentials are `admin` / `admin`. Override them with
+`FAST_TIDE_PREDICTION_AUTH_USERNAME` and `FAST_TIDE_PREDICTION_AUTH_PASSWORD` (see [Configuration](#configuration)).
 
 ### Error Monitoring (Sentry)
 
@@ -177,7 +200,7 @@ configured. Sentry is completely disabled if `SENTRY_DSN` is unset, so no setup 
 |----------------------------------------|-----------------|--------------------------------------------------------------------------|
 | `SENTRY_DSN`                           | *(unset)*       | Project DSN. Leave unset to disable Sentry entirely.                     |
 | `SENTRY_ENVIRONMENT`                   | `development`   | Environment tag, e.g. `production`.                                      |
-| `SENTRY_RELEASE`                       | *(unset)*       | Release identifier. Baked into the image by CI as the full commit SHA — see [Deployment](#deployment-to-caprover). |
+| `SENTRY_RELEASE`                       | *(unset)*       | Release identifier. Baked into the image by CI as the full commit SHA — see [Sentry releases](#sentry-releases). |
 | `SENTRY_TRACES_SAMPLE_RATE`            | `0.0`           | Fraction of requests traced for performance monitoring. `0.0` = errors only. |
 | `SENTRY_PROFILE_SESSION_SAMPLE_RATE`   | `0.0`           | Fraction of traced requests profiled. Requires a non-zero trace rate.    |
 | `SENTRY_ENABLE_LOGS`                   | `true`          | Forward structured logs to Sentry.                                       |
@@ -187,84 +210,111 @@ worth attaching to events.
 
 ## Deployment
 
-### Container Build and Registry
+The API ships as a single Docker image. It keeps no local state: station data and coefficients are read from the
+paths in [Configuration](#configuration), so you can run as many replicas as you like. Coefficients are cached in
+memory once loaded, so restart the container after you publish rebuilt models.
 
-The project is containerized using Docker and automatically built and pushed to GitHub Container Registry on every push
-to the `main` branch via GitHub Actions.
+### Container image
 
-- **Container Registry**: `ghcr.io/hakaiinstitute/fast-tide-prediction-api:latest`
-- **Build Process**: Automated via `.github/workflows/` on push to main
+Every push to `main` builds the image and publishes it to GitHub Container Registry:
 
-### Deployment to CapRover
+- `ghcr.io/hakaiinstitute/fast-tide-prediction-api:latest` (and `:main`, `:main-<short-sha>`) from
+  `.github/workflows/docker-publish.yml`, which also creates the matching [Sentry release](#sentry-releases)
+- `ghcr.io/hakaiinstitute/fast-tide-prediction-api:sha-<short-sha>` from `.github/workflows/build_and_bump.yml`, which
+  then updates the image tag in the Hakai server stacks repository to roll out the production deploy
 
-Pushes to `main` build the image, push it to GHCR, and then redeploy the Hakai Institute's CapRover instance at
-`hakai.app` automatically. CapRover pulls the prebuilt image rather than building it, so `buildx` support on the
-CapRover host is not required.
+Pin an immutable `main-<short-sha>` or `sha-<short-sha>` tag in production so redeploys and rollbacks are predictable.
 
-The deployed API is available
-at: [https://fast-tide-prediction.server.hakai.app/docs](https://fast-tide-prediction.server.hakai.app/docs)
+The package is private. Log in before pulling with a GitHub personal access token (classic) that has the
+`read:packages` scope:
 
-#### One-time setup
+```bash
+echo "$GHCR_TOKEN" | docker login ghcr.io -u <github-username> --password-stdin
+```
 
-Because the repository (and therefore the GHCR package) is private, CapRover needs credentials to pull the image.
+### Running with Docker
 
-1. Create a GitHub personal access token (classic) with only the `read:packages` scope.
-2. In CapRover, go to **Cluster → Docker Registry Configuration → Add Remote Registry** and enter:
-    - Domain: `ghcr.io`
-    - Username: your GitHub username
-    - Password: the `read:packages` token
-    - Image prefix: `hakaiinstitute` (lowercase)
-3. In the CapRover app, go to **App Configs** and set:
-    - Container HTTP Port: `8000`
-    - The environment variables from `compose.yml` (see [Authentication](#authentication)
-      and [Error Monitoring (Sentry)](#error-monitoring-sentry))
-    - Enable HTTPS and force redirect
-4. In **App Configs**, click **Enable App Token** and copy the generated token.
-5. Add these GitHub Actions repository secrets
-   (**Settings → Secrets and variables → Actions → New repository secret**):
+The image does **not** contain any tide data (`data/` is excluded by `.dockerignore`). Either point it at the public
+S3 bucket:
 
-   | Secret               | Value                                                             |
-   |----------------------|-------------------------------------------------------------------|
-   | `CAPROVER_SERVER`    | `https://captain.server.hakai.app`                                |
-   | `CAPROVER_APP_NAME`  | The CapRover app name                                             |
-   | `CAPROVER_APP_TOKEN` | The app token from step 4                                         |
-   | `SENTRY_AUTH_TOKEN`  | Sentry **organization** auth token (fixed `org:ci` scope)         |
-   | `SENTRY_ORG`         | Sentry organization slug                                          |
-   | `SENTRY_PROJECT`     | Sentry project slug                                               |
+```bash
+docker run -d --name fast-tide-prediction-api \
+  --restart unless-stopped \
+  -p 8000:8000 \
+  -e FAST_TIDE_PREDICTION_AUTH_USERNAME=<username> \
+  -e FAST_TIDE_PREDICTION_AUTH_PASSWORD=<password> \
+  -e FAST_TIDE_PREDICTION_STATION_DATA_PATH=s3://fast-tide-prediction-data-aa21bk/station_data.parquet \
+  -e FAST_TIDE_PREDICTION_STATION_CONSTITUENTS_DIR=s3://fast-tide-prediction-data-aa21bk/station_constituents/ \
+  -e AWS_SKIP_SIGNATURE=true \
+  -e AWS_EC2_METADATA_DISABLED=true \
+  -e SENTRY_DSN=<dsn> \
+  -e SENTRY_ENVIRONMENT=production \
+  ghcr.io/hakaiinstitute/fast-tide-prediction-api:latest
+```
 
-Each deploy targets the immutable `main-<short-sha>` tag rather than `latest`, so CapRover always pulls the newly built
-image.
+or mount a locally built `data/` directory read-only:
 
-#### Sentry releases
+```bash
+docker run -d --name fast-tide-prediction-api \
+  --restart unless-stopped \
+  -p 8000:8000 \
+  -v "$(pwd)/data:/data:ro" \
+  -e FAST_TIDE_PREDICTION_AUTH_USERNAME=<username> \
+  -e FAST_TIDE_PREDICTION_AUTH_PASSWORD=<password> \
+  -e FAST_TIDE_PREDICTION_STATION_DATA_PATH=/data/station_data.parquet \
+  -e FAST_TIDE_PREDICTION_STATION_CONSTITUENTS_DIR=/data/station_constituents \
+  ghcr.io/hakaiinstitute/fast-tide-prediction-api:latest
+```
 
-Every push to `main` registers a Sentry release named after the full commit SHA and associates the commits it contains,
-which is what powers suspect-commit attribution and regression tracking in the Sentry UI. Two pieces have to agree for
-this to work:
+The container listens on port `8000` and runs as a non-root user (uid 999). Some notes for production:
 
-- The workflow builds the image with `--build-arg SENTRY_RELEASE=$GITHUB_SHA`, baking the value into the image so the
-  running app reports it.
-- The `getsentry/action-release` step creates a release with that same SHA before the deploy step runs.
+- Always override the default `admin` / `admin` credentials.
+- Put the container behind a reverse proxy (e.g. Caddy, Traefik, nginx) that terminates TLS. HTTP Basic Auth sends
+  credentials in every request, so never expose it over plain HTTP.
+- Use `GET /health` (unauthenticated) for container or load-balancer health checks. It returns `503` if the station
+  data cannot be read, which catches a bad data path or an unreachable bucket at deploy time.
+- Omit `SENTRY_DSN` to run without error monitoring.
 
-Because the release identity lives in the image, do **not** set `SENTRY_RELEASE` in App Configs — a value there would
-override the baked-in one and go stale. `SENTRY_DSN` and `SENTRY_ENVIRONMENT=production` do belong in App Configs,
-since they are properties of the deploy target rather than the image.
+To update, pull the new tag and recreate the container:
 
-Commit association needs full git history, which is why the checkout step uses `fetch-depth: 0`.
+```bash
+docker pull ghcr.io/hakaiinstitute/fast-tide-prediction-api:latest
+docker rm -f fast-tide-prediction-api
+# ...then re-run the `docker run` command above
+```
 
-#### Manual deploy
+### Docker Compose (local development)
 
-To roll back or deploy a specific build, use **Deployment → Method 6: Deploy via ImageName** in the CapRover app and
-supply a tag, e.g. `ghcr.io/hakaiinstitute/fast-tide-prediction-api:main-a1b2c3d`.
-
-### Docker Compose (Local Development)
-
-You can also run the API locally using Docker Compose:
+`compose.yml` builds the image from source and runs it against the public S3 bucket:
 
 ```bash
 docker compose up
 ```
 
-This will build and run the container with the configuration specified in `compose.yml`, exposing the API on port 8800.
+The API is exposed on `http://localhost:8800`. Sentry stays disabled unless `SENTRY_DSN` is set in your shell.
+
+### Sentry releases
+
+Every push to `main` registers a Sentry release named after the full commit SHA and associates the commits it contains,
+which is what powers suspect-commit attribution and regression tracking in the Sentry UI. Two pieces have to agree for
+this to work:
+
+- `docker-publish.yml` builds the image with `--build-arg SENTRY_RELEASE=$GITHUB_SHA`, baking the value into the image
+  so the running app reports it.
+- The `getsentry/action-release` step in the same workflow creates a release with that same SHA.
+
+Because the release identity lives in the image, do **not** set `SENTRY_RELEASE` in the runtime environment. A value
+there would override the baked-in one and go stale. `SENTRY_DSN` and `SENTRY_ENVIRONMENT=production` do belong in the
+runtime environment, since they are properties of the deploy target rather than the image.
+
+Commit association needs full git history, which is why the checkout step uses `fetch-depth: 0`. The workflow needs
+these GitHub Actions repository secrets:
+
+| Secret              | Value                                                     |
+|---------------------|-----------------------------------------------------------|
+| `SENTRY_AUTH_TOKEN` | Sentry **organization** auth token (fixed `org:ci` scope) |
+| `SENTRY_ORG`        | Sentry organization slug                                  |
+| `SENTRY_PROJECT`    | Sentry project slug                                       |
 
 ## Project Structure
 
@@ -275,18 +325,23 @@ This will build and run the container with the configuration specified in `compo
 │   │   ├── build_station_models.py     # Main workflow for CHS stations
 │   │   ├── build_hakaipruthbay_model.py   # Custom workflow for Hakai Pruth
 │   │   ├── pull_station_data.py        # Station metadata extraction
-│   │   └── config.py                   # Shared configuration
+│   │   ├── chs.py                      # Rate-limited CHS API client
+│   │   └── config.py                   # Shared paths and custom station metadata
 │   └── fast_tide_prediction_api/  # FastAPI application
 │       ├── main.py                 # App definition
 │       ├── routes.py               # API endpoints
 │       ├── models.py               # Pydantic models
 │       ├── utils.py                # Core prediction logic
+│       ├── constituents.py         # Coefficient Parquet format (read and write)
+│       ├── validators.py           # Request normalization (UTC, size limits)
 │       ├── settings.py             # Configuration via environment variables
 │       ├── sentry.py               # Sentry error monitoring setup
 │       └── exceptions.py           # Custom exception types
-├── data/
+├── tests/                          # Hermetic pytest suite
+├── data/                           # Generated by the scripts (gitignored)
 │   ├── station_constituents/       # Harmonic coefficients (Parquet)
-│   └── station_data.parquet        # Station metadata
+│   ├── station_data.parquet        # Station metadata
+│   └── failed_to_build.csv         # Stations that failed to build
 ├── Dockerfile                      # Container image definition
 ├── compose.yml                     # Docker Compose configuration
 └── pyproject.toml                  # Project dependencies
@@ -341,19 +396,21 @@ structure:
 
 **Metadata** (stored in Parquet schema metadata):
 
+- `format_version`: Layout version (currently `1`; files without it are read as version 1)
 - `station_id`: Station identifier
 - `mean`: Mean water level
 - `slope`: Trend slope
-- `reftime`: Reference time (Unix timestamp in milliseconds)
+- `reftime`: Reference time from UTide (`coefs.aux.reftime`, a date number in days)
 - `latitude`: Station latitude
 - `opt`: JSON-encoded UTide options needed for reconstruction
 
-Files are compressed with ZSTD for efficient storage (~5.6 KB per station).
+Files are compressed with ZSTD for efficient storage (~5.6 KB per station). The format is defined in one place,
+`src/fast_tide_prediction_api/constituents.py`, which both the scripts and the API use.
 
 ## Dependencies
 
 - **Python**: >= 3.13
-- **Core (API)**: `fastapi`, `utide`, `polars`, `pydantic`, `pydantic-settings`, `s3fs`, `plotly`, `numpy`
+- **Core (API)**: `fastapi`, `utide`, `polars`, `pydantic`, `pydantic-settings`, `s3fs`, `plotly`, `numpy`, `sentry-sdk`
 - **Dev (Data Processing Scripts)**: `httpx`, `prefect`, `pyarrow`, `pytest`, `ruff`, `pre-commit`
 
 The API supports reading data from S3 buckets with anonymous access, enabling deployment with data stored in cloud

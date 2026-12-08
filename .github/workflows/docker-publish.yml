@@ -1,4 +1,4 @@
-name: Build, Push, and Deploy Docker Image
+name: Build and Push Docker Image
 
 on:
   push:
@@ -57,16 +57,6 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      # Resolve the immutable SHA tag produced by the metadata action above
-      # (type=sha,prefix={{branch}}-). Deploying :latest would not reliably
-      # re-pull, since CapRover redeploys by image name.
-      - name: Preset deploy image name
-        env:
-          BRANCH: ${{ github.ref_name }}
-          SHA: ${{ github.sha }}
-        run: |
-          echo "IMAGE_URL=$(echo "$REGISTRY/$IMAGE_NAME:$BRANCH-${SHA:0:7}" | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_ENV"
-
       # Registers the release in Sentry before the new build starts reporting,
       # so events land against a release that already has its commits attached.
       # The version must match the SENTRY_RELEASE baked into the image above.
@@ -80,10 +70,3 @@ jobs:
           environment: production
           release: ${{ github.sha }}
 
-      - name: Deploy image to CapRover
-        uses: caprover/deploy-from-github@v1.1.2
-        with:
-          server: ${{ secrets.CAPROVER_SERVER }}
-          app: ${{ secrets.CAPROVER_APP_NAME }}
-          token: ${{ secrets.CAPROVER_APP_TOKEN }}
-          image: ${{ env.IMAGE_URL }}
