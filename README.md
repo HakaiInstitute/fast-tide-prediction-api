@@ -218,10 +218,10 @@ memory once loaded, so restart the container after you publish rebuilt models.
 
 Every push to `main` builds the image and publishes it to GitHub Container Registry:
 
-- `ghcr.io/hakaiinstitute/fast-tide-prediction-api:latest` (and `:main`, `:main-<short-sha>`) from
-  `.github/workflows/docker-publish.yml`, which also creates the matching [Sentry release](#sentry-releases)
-- `ghcr.io/hakaiinstitute/fast-tide-prediction-api:sha-<short-sha>` from `.github/workflows/build_and_bump.yml`, which
-  then updates the image tag in the Hakai server stacks repository to roll out the production deploy
+- `ghcr.io/hakaiinstitute/fast-tide-prediction-api:sha-<short-sha>` (also tagged `:main-<short-sha>`, `:main` and
+  `:latest`) from `.github/workflows/build_and_bump.yml`, which also creates the matching
+  [Sentry release](#sentry-releases) and then updates the image tag in the Hakai server stacks repository to roll out
+  the production deploy
 
 Pin an immutable `main-<short-sha>` or `sha-<short-sha>` tag in production so redeploys and rollbacks are predictable.
 
@@ -302,7 +302,7 @@ Every push to `main` registers a Sentry release named after the full commit SHA 
 which is what powers suspect-commit attribution and regression tracking in the Sentry UI. Two pieces have to agree for
 this to work:
 
-- `docker-publish.yml` builds the image with `--build-arg SENTRY_RELEASE=$GITHUB_SHA`, baking the value into the image
+- `build_and_bump.yml` builds the image with `--build-arg SENTRY_RELEASE=$GITHUB_SHA`, baking the value into the image
   so the running app reports it.
 - The `getsentry/action-release` step in the same workflow creates a release with that same SHA.
 

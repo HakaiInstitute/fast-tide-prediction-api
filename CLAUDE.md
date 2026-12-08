@@ -162,12 +162,12 @@ All CHS data fetched from `https://api.iwls-sine.azure.cloud-nuage.dfo-mpo.gc.ca
 ### CI and Deployment
 
 - `.github/workflows/test.yml`: ruff check, ruff format --check, and pytest on PRs and pushes to `main`
-- `.github/workflows/docker-publish.yml`: on push to `main`, builds the image with `SENTRY_RELEASE=<sha>` baked in,
-  pushes it to `ghcr.io/hakaiinstitute/fast-tide-prediction-api` (`latest`, `main`, `main-<sha7>`), and creates the
-  matching Sentry release
-- `.github/workflows/build_and_bump.yml`: on push to `main`, pushes a `sha-<sha7>` image and bumps its tag in the
+- `.github/workflows/build_and_bump.yml`: on push to `main`, builds the image with `SENTRY_RELEASE=<sha>` baked in,
+  pushes it to `ghcr.io/hakaiinstitute/fast-tide-prediction-api` (`sha-<sha7>`, `main-<sha7>`, `main`, `latest`) using
+  `GITHUB_TOKEN`, creates the matching Sentry release, then bumps the `sha-<sha7>` tag in the
   `HakaiInstitute/hakai-webapps-stacks-uvic1_server_hakai_app` repo (`fast-tide-prediction/docker-compose.yml`), which
-  rolls out the production deploy
+  rolls out the production deploy. `CI_TOKEN` is used only by that bump job.
+- All third-party actions are pinned to commit SHAs with a version comment; update both together
 - The image contains no data (`data/` is in `.dockerignore`): point the data path env vars at S3 or a mounted volume
 
 ## Data Format
