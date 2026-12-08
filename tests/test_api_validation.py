@@ -122,6 +122,8 @@ def configure_app(tmp_path, monkeypatch):
     """Point the app at the synthetic fixture for every test."""
     station_data_path, constituents_dir = write_fixture(tmp_path)
     monkeypatch.setenv("FAST_TIDE_PREDICTION_STATION_DATA_PATH", str(station_data_path))
+    monkeypatch.setenv("FAST_TIDE_PREDICTION_AUTH_USERNAME", "test-user")
+    monkeypatch.setenv("FAST_TIDE_PREDICTION_AUTH_PASSWORD", "test-password")
     monkeypatch.setenv(
         "FAST_TIDE_PREDICTION_STATION_CONSTITUENTS_DIR", str(constituents_dir)
     )
@@ -133,7 +135,7 @@ def configure_app(tmp_path, monkeypatch):
 @pytest.fixture
 def client():
     test_client = TestClient(app, raise_server_exceptions=False)
-    test_client.auth = ("admin", "admin")
+    test_client.auth = ("test-user", "test-password")
     return test_client
 
 

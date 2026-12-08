@@ -1,4 +1,7 @@
 import asyncio
+import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 
 import polars as pl
 from fastapi import FastAPI, Request
@@ -12,7 +15,18 @@ from .settings import get_settings
 # Must run before the app is created so Sentry can instrument Starlette/FastAPI.
 init_sentry()
 
+logger = logging.getLogger(__name__)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    """Fail fast at startup if required settings (e.g. auth credentials) are missing."""
+    get_settings()
+    yield
+
+
 app = FastAPI(
+    lifespan=lifespan,
     title="Fast Tide Prediction API",
     description="""
 A high-performance tide prediction API that reproduces a subset of functionality from the
@@ -103,10 +117,13 @@ async def health() -> JSONResponse:
     """
     try:
         await asyncio.to_thread(_probe_station_data)
-    except Exception as e:
+    except Exception:
+        # The probe is unauthenticated, so keep error details (paths, S3 errors)
+        # out of the response and in the logs only.
+        logger.warning("Health check failed: station data unreadable", exc_info=True)
         return JSONResponse(
             status_code=503,
-            content={"status": "unhealthy", "detail": f"station data unreadable: {e}"},
+            content={"status": "unhealthy", "detail": "station data unreadable"},
         )
     return JSONResponse(status_code=200, content={"status": "ok"})
 

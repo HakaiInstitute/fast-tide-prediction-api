@@ -52,8 +52,10 @@ _MEAN_LEVEL = 3.0
 
 
 @pytest.fixture(autouse=True)
-def _clear_caches():
+def _clear_caches(monkeypatch):
     """Both the coefficient loader and the settings are lru_cached."""
+    monkeypatch.setenv("FAST_TIDE_PREDICTION_AUTH_USERNAME", "test-user")
+    monkeypatch.setenv("FAST_TIDE_PREDICTION_AUTH_PASSWORD", "test-password")
     _load_tide_coefficients_cached.cache_clear()
     get_settings.cache_clear()
     yield

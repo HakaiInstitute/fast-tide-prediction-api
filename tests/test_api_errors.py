@@ -122,6 +122,8 @@ def configure_app(tmp_path, monkeypatch):
     """Point the app at the synthetic fixture for every test."""
     station_data_path, constituents_dir = write_fixture(tmp_path)
     monkeypatch.setenv("FAST_TIDE_PREDICTION_STATION_DATA_PATH", str(station_data_path))
+    monkeypatch.setenv("FAST_TIDE_PREDICTION_AUTH_USERNAME", "test-user")
+    monkeypatch.setenv("FAST_TIDE_PREDICTION_AUTH_PASSWORD", "test-password")
     monkeypatch.setenv(
         "FAST_TIDE_PREDICTION_STATION_CONSTITUENTS_DIR", str(constituents_dir)
     )
@@ -135,7 +137,7 @@ def client():
     # raise_server_exceptions=False so unhandled errors become 500 responses
     # instead of propagating, letting us assert 4xx-vs-5xx.
     test_client = TestClient(app, raise_server_exceptions=False)
-    test_client.auth = ("admin", "admin")
+    test_client.auth = ("test-user", "test-password")
     return test_client
 
 
@@ -189,7 +191,12 @@ def test_health_reports_unhealthy_when_station_data_is_missing(monkeypatch, tmp_
     response = unauthenticated.get("/health")
 
     assert response.status_code == 503
-    assert response.json()["status"] == "unhealthy"
+    assert response.json() == {
+        "status": "unhealthy",
+        "detail": "station data unreadable",
+    }
+    # Unauthenticated endpoint: must not leak filesystem paths or error text.
+    assert str(tmp_path) not in response.text
 
 
 def test_unknown_station_returns_404(client):

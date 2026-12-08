@@ -131,8 +131,8 @@ FastAPI application with the following structure:
 **`settings.py`**: Configuration via environment variables
 - `FAST_TIDE_PREDICTION_STATION_DATA_PATH`: Path to station data (supports S3 URLs with anonymous access)
 - `FAST_TIDE_PREDICTION_STATION_CONSTITUENTS_DIR`: Path to constituent directory
-- `FAST_TIDE_PREDICTION_AUTH_USERNAME`: Default "admin"
-- `FAST_TIDE_PREDICTION_AUTH_PASSWORD`: Default "admin"
+- `FAST_TIDE_PREDICTION_AUTH_USERNAME`: Required, no default (startup fails if unset)
+- `FAST_TIDE_PREDICTION_AUTH_PASSWORD`: Required, no default (startup fails if unset)
 - `FAST_TIDE_PREDICTION_MAX_PREDICTION_POINTS`: Default 500000
 
 Sentry uses standard `SENTRY_*` env vars instead — see `sentry.py`.
