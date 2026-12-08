@@ -7,8 +7,9 @@ services:
     ports:
       - "8800:8000"
     environment:
-      FAST_TIDE_PREDICTION_AUTH_USERNAME: "admin"
-      FAST_TIDE_PREDICTION_AUTH_PASSWORD: "admin"
+      # Required: set these in the host environment or a .env file (gitignored)
+      FAST_TIDE_PREDICTION_AUTH_USERNAME: "${FAST_TIDE_PREDICTION_AUTH_USERNAME:?set FAST_TIDE_PREDICTION_AUTH_USERNAME}"
+      FAST_TIDE_PREDICTION_AUTH_PASSWORD: "${FAST_TIDE_PREDICTION_AUTH_PASSWORD:?set FAST_TIDE_PREDICTION_AUTH_PASSWORD}"
       FAST_TIDE_PREDICTION_STATION_DATA_PATH: "s3://fast-tide-prediction-data-aa21bk/station_data.parquet"
       FAST_TIDE_PREDICTION_STATION_CONSTITUENTS_DIR: "s3://fast-tide-prediction-data-aa21bk/station_constituents/"
       AWS_SKIP_SIGNATURE: "true"

@@ -177,8 +177,8 @@ The API is configured with environment variables:
 |-------------------------------------------------|--------------------------------|---------------------------------------------------------------------|
 | `FAST_TIDE_PREDICTION_STATION_DATA_PATH`        | `data/station_data.parquet`    | Station metadata file. Local path or `s3://` URL.                   |
 | `FAST_TIDE_PREDICTION_STATION_CONSTITUENTS_DIR` | `data/station_constituents`    | Directory of `coefs_{station_id}.parquet` files. Local or `s3://`.  |
-| `FAST_TIDE_PREDICTION_AUTH_USERNAME`            | `admin`                        | HTTP Basic Auth username.                                           |
-| `FAST_TIDE_PREDICTION_AUTH_PASSWORD`            | `admin`                        | HTTP Basic Auth password. **Change this in any deployment.**        |
+| `FAST_TIDE_PREDICTION_AUTH_USERNAME`            | *(required)*                   | HTTP Basic Auth username.                                           |
+| `FAST_TIDE_PREDICTION_AUTH_PASSWORD`            | *(required)*                   | HTTP Basic Auth password.                                           |
 | `FAST_TIDE_PREDICTION_MAX_PREDICTION_POINTS`    | `500000`                       | Maximum prediction points a single request may generate.            |
 
 The default data paths are relative to the repository root. S3 paths are read anonymously (unsigned requests), so the
@@ -188,8 +188,8 @@ deployments.
 
 ### Authentication
 
-The API uses HTTP Basic Authentication. The default credentials are `admin` / `admin`. Override them with
-`FAST_TIDE_PREDICTION_AUTH_USERNAME` and `FAST_TIDE_PREDICTION_AUTH_PASSWORD` (see [Configuration](#configuration)).
+The API uses HTTP Basic Authentication. There are no default credentials: the app refuses to start unless both
+`FAST_TIDE_PREDICTION_AUTH_USERNAME` and `FAST_TIDE_PREDICTION_AUTH_PASSWORD` are set (see [Configuration](#configuration)).
 
 ### Error Monitoring (Sentry)
 
@@ -268,7 +268,7 @@ docker run -d --name fast-tide-prediction-api \
 
 The container listens on port `8000` and runs as a non-root user (uid 999). Some notes for production:
 
-- Always override the default `admin` / `admin` credentials.
+- Use strong, unique values for the (required) auth credentials.
 - Put the container behind a reverse proxy (e.g. Caddy, Traefik, nginx) that terminates TLS. HTTP Basic Auth sends
   credentials in every request, so never expose it over plain HTTP.
 - Use `GET /health` (unauthenticated) for container or load-balancer health checks. It returns `503` if the station
@@ -285,9 +285,12 @@ docker rm -f fast-tide-prediction-api
 
 ### Docker Compose (local development)
 
-`compose.yml` builds the image from source and runs it against the public S3 bucket:
+`compose.yml` builds the image from source and runs it against the public S3 bucket. Set credentials first, in
+your shell or a `.env` file (gitignored):
 
 ```bash
+export FAST_TIDE_PREDICTION_AUTH_USERNAME=<username>
+export FAST_TIDE_PREDICTION_AUTH_PASSWORD=<password>
 docker compose up
 ```
 
